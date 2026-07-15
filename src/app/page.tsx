@@ -7,7 +7,7 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { lessons } from "@/data/lessons";
 
 export default function Home() {
-  const featured = lessons.slice(0, 3);
+  const featured = lessons.slice(0, 6);
 
   return (
     <>
@@ -57,9 +57,9 @@ export default function Home() {
               <p className="eyebrow">The workbench</p>
               <h2 className="section-title">A quiet space for curious hands.</h2>
               <p>
-                Choose a crease, set its direction, and fold through the angle in real time. Orbit
-                around the sheet to understand what the paper is doing—not just what it looks like
-                from above.
+                Choose a crease, set its direction, and fold through the angle in real time. When
+                you need more control, enter Precision Mesh to split a face at any point, draw a
+                custom crease, or shape individual vertices in 3D.
               </p>
               <Link className="button-primary" href="/studio">
                 Try a free fold <ArrowRight size={16} />
@@ -124,8 +124,8 @@ export default function Home() {
                   </div>
                   <h3 className="lesson-title">{lesson.title}</h3>
                   <p>{lesson.description}</p>
-                  <Link className="lesson-link" href={lesson.slug === "crane" ? "/learn/crane" : "/studio"}>
-                    {lesson.slug === "crane" ? "Begin lesson" : "Open in studio"} <ArrowRight size={15} />
+                  <Link className="lesson-link" href={`/learn/${lesson.slug}`}>
+                    Begin lesson <ArrowRight size={15} />
                   </Link>
                 </div>
               </article>

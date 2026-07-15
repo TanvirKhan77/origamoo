@@ -6,9 +6,14 @@ Origamoo is a static Next.js website for learning and exploring origami in an in
 
 - Editorial landing page with a live 3D crane
 - Free-fold studio with crease axis, direction, and angle controls
-- Guided 3D model viewer with paper colors and shape presets
-- Searchable and filterable lesson library
-- Six-step interactive crane lesson
+- Precision mesh editor with click-anywhere local subdivision
+- Custom two-point crease lines with side-based region folding
+- Per-face hinge folds using selectable triangle edges
+- Removable paper facets with undo and redo restoration
+- Shared-vertex X/Y/Z editing with mesh undo and redo
+- Guided 3D viewer with twelve shape presets and paper colors
+- Searchable gallery with twelve complete step-by-step lesson routes
+- Dedicated guides for crane, butterfly, lotus, fox, dragon, boat, rabbit, elephant, frog, star, heart, and penguin
 - Client-side project download as JSON
 - Fully static export with no API routes, authentication, or database
 

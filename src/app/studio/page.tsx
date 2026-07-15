@@ -1,21 +1,41 @@
 "use client";
 
 import type { CSSProperties } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
   Download,
   FlipHorizontal2,
   Grid3X3,
+  MousePointer2,
+  Move3D,
+  Network,
   PencilRuler,
   Redo2,
   RotateCw,
+  Trash2,
   Undo2,
 } from "lucide-react";
+import { AdvancedPaperScene, type AdvancedTool } from "@/components/AdvancedPaperScene";
 import { OrigamiScene, type CreaseAxis, type OrigamiShape } from "@/components/OrigamiScene";
 import { SiteHeader } from "@/components/SiteHeader";
 import { craneSteps } from "@/data/lessons";
+import {
+  type CreaseGuide,
+  type PaperFace,
+  type PaperPoint,
+  cloneFaces,
+  createInitialPaper,
+  faceCentroid,
+  foldFacesAcrossCrease,
+  moveSharedVertex,
+  rotateFaceAroundEdge,
+  subdivideFaceAt,
+  uniqueVertices,
+} from "@/lib/paperMesh";
+
+type StudioMode = "free" | "guided" | "advanced";
 
 const colors = ["#f2eee5", "#b21e2b", "#b88624", "#35404a", "#c8765d"];
 const shapes: { value: Exclude<OrigamiShape, "paper">; label: string }[] = [
@@ -25,10 +45,24 @@ const shapes: { value: Exclude<OrigamiShape, "paper">; label: string }[] = [
   { value: "lotus", label: "Lotus" },
   { value: "dragon", label: "Dragon" },
   { value: "boat", label: "Boat" },
+  { value: "rabbit", label: "Rabbit" },
+  { value: "elephant", label: "Elephant" },
+  { value: "frog", label: "Frog" },
+  { value: "star", label: "Star" },
+  { value: "heart", label: "Heart" },
+  { value: "penguin", label: "Penguin" },
 ];
 
+const toolHelp: Record<AdvancedTool, string> = {
+  select: "Select a face, choose one of its colored edges as the hinge, preview the angle, then commit the fold.",
+  subdivide: "Click anywhere inside a face to insert a vertex at that exact point and split the face into three smaller facets.",
+  crease: "Click two surface points to draw a custom crease, then choose which side should fold around it.",
+  vertex: "Select any vertex handle and nudge it along X, Y, or Z for precise shaping and small corrections.",
+  delete: "Click any triangular face to remove that part of the sheet. Undo restores deleted paper.",
+};
+
 export default function StudioPage() {
-  const [mode, setMode] = useState<"free" | "guided">("free");
+  const [mode, setMode] = useState<StudioMode>("free");
   const [axis, setAxis] = useState<CreaseAxis>("vertical");
   const [angle, setAngle] = useState(54);
   const [direction, setDirection] = useState<"valley" | "mountain">("valley");
@@ -40,7 +74,234 @@ export default function StudioPage() {
   const [autoRotate, setAutoRotate] = useState(false);
   const [saved, setSaved] = useState(false);
 
+  const [faces, setFaces] = useState<PaperFace[]>(createInitialPaper);
+  const [creases, setCreases] = useState<CreaseGuide[]>([]);
+  const [creaseDraftStart, setCreaseDraftStart] = useState<PaperPoint | null>(null);
+  const [advancedTool, setAdvancedTool] = useState<AdvancedTool>("subdivide");
+  const [selectedFaceId, setSelectedFaceId] = useState<string | null>("face-1");
+  const [selectedVertex, setSelectedVertex] = useState<PaperPoint | null>(null);
+  const [hingeEdge, setHingeEdge] = useState(0);
+  const [meshAngle, setMeshAngle] = useState(0);
+  const [foldSide, setFoldSide] = useState<"A" | "B">("A");
+  const [undoStack, setUndoStack] = useState<PaperFace[][]>([]);
+  const [redoStack, setRedoStack] = useState<PaperFace[][]>([]);
+  const [editorNotice, setEditorNotice] = useState("Click anywhere on the paper to add your first local subdivision.");
+  const faceId = useRef(3);
+  const creaseId = useRef(1);
+
+  const selectedStep = craneSteps[guideStep];
+  const selectedFace = faces.find((face) => face.id === selectedFaceId) ?? null;
+  const latestCrease = creases.at(-1) ?? null;
+  const vertexCount = uniqueVertices(faces).length;
+
+  const setTool = (tool: AdvancedTool) => {
+    setAdvancedTool(tool);
+    setMeshAngle(0);
+    if (tool !== "crease") setCreaseDraftStart(null);
+    if (tool !== "vertex") setSelectedVertex(null);
+    setEditorNotice(toolHelp[tool]);
+  };
+
+  const commitFaces = (nextFaces: PaperFace[], notice: string) => {
+    setUndoStack((stack) => [...stack, cloneFaces(faces)].slice(-40));
+    setRedoStack([]);
+    setFaces(cloneFaces(nextFaces));
+    setEditorNotice(notice);
+  };
+
+  const undoMesh = () => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack.at(-1)!;
+    setRedoStack((stack) => [...stack, cloneFaces(faces)].slice(-40));
+    setFaces(cloneFaces(previous));
+    setUndoStack((stack) => stack.slice(0, -1));
+    setSelectedFaceId(null);
+    setSelectedVertex(null);
+    setMeshAngle(0);
+    setEditorNotice("Undid the previous mesh edit.");
+  };
+
+  const redoMesh = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack.at(-1)!;
+    setUndoStack((stack) => [...stack, cloneFaces(faces)].slice(-40));
+    setFaces(cloneFaces(next));
+    setRedoStack((stack) => stack.slice(0, -1));
+    setSelectedFaceId(null);
+    setSelectedVertex(null);
+    setMeshAngle(0);
+    setEditorNotice("Restored the next mesh edit.");
+  };
+
+  const subdivideAtPoint = (source: PaperFace, point: PaperPoint) => {
+    if (faces.length >= 180) {
+      setEditorNotice("This prototype caps the mesh at 180 faces to keep the 3D editor responsive.");
+      return;
+    }
+    const pieces = subdivideFaceAt(
+      source,
+      point,
+      [`face-${faceId.current++}`, `face-${faceId.current++}`, `face-${faceId.current++}`],
+    );
+    if (!pieces) {
+      setEditorNotice("Choose a point farther from an existing edge or vertex to create a useful subdivision.");
+      return;
+    }
+    commitFaces(
+      faces.flatMap((face) => (face.id === source.id ? pieces : [face])),
+      `Inserted a vertex and created 3 faces at (${point[0].toFixed(2)}, ${point[2].toFixed(2)}).`,
+    );
+    setSelectedFaceId(pieces[0].id);
+  };
+
+  const handleAdvancedFaceClick = (clickedFaceId: string, point: PaperPoint) => {
+    const source = faces.find((face) => face.id === clickedFaceId);
+    if (!source) return;
+
+    if (advancedTool === "subdivide") {
+      subdivideAtPoint(source, point);
+      return;
+    }
+    if (advancedTool === "delete") {
+      commitFaces(
+        faces.filter((face) => face.id !== clickedFaceId),
+        `Removed ${clickedFaceId}. Use Undo if you want to restore that section of paper.`,
+      );
+      setSelectedFaceId(null);
+      setSelectedVertex(null);
+      return;
+    }
+    if (advancedTool === "crease") {
+      if (!creaseDraftStart) {
+        setCreaseDraftStart(point);
+        setEditorNotice("Crease start placed. Click a second point anywhere on the paper.");
+        return;
+      }
+      const length = Math.hypot(
+        point[0] - creaseDraftStart[0],
+        point[1] - creaseDraftStart[1],
+        point[2] - creaseDraftStart[2],
+      );
+      if (length < 0.2) {
+        setEditorNotice("The second crease point needs to be farther from the first.");
+        return;
+      }
+      setCreases((items) => [
+        ...items,
+        { id: `crease-${creaseId.current++}`, start: creaseDraftStart, end: point },
+      ]);
+      setCreaseDraftStart(null);
+      setEditorNotice("Custom crease created. Set its angle and side, then apply the region fold.");
+      return;
+    }
+    if (advancedTool === "vertex") {
+      const nearest = source.vertices.reduce((best, candidate) => {
+        const bestDistance = Math.hypot(best[0] - point[0], best[1] - point[1], best[2] - point[2]);
+        const candidateDistance = Math.hypot(
+          candidate[0] - point[0],
+          candidate[1] - point[1],
+          candidate[2] - point[2],
+        );
+        return candidateDistance < bestDistance ? candidate : best;
+      });
+      setSelectedVertex([...nearest]);
+      setEditorNotice("Nearest vertex selected. Use the axis nudges in the properties panel.");
+      return;
+    }
+
+    setSelectedFaceId(clickedFaceId);
+    setEditorNotice(`Selected ${clickedFaceId}. Red, indigo, and saffron mark hinge edges A, B, and C.`);
+  };
+
+  const applyFaceFold = () => {
+    if (!selectedFace || meshAngle === 0) {
+      setEditorNotice("Select a face and choose a non-zero angle before applying the hinge fold.");
+      return;
+    }
+    const degrees = meshAngle * (direction === "valley" ? 1 : -1);
+    commitFaces(
+      faces.map((face) =>
+        face.id === selectedFace.id ? rotateFaceAroundEdge(face, hingeEdge, degrees) : face,
+      ),
+      `Folded ${selectedFace.id} ${meshAngle}° around edge ${String.fromCharCode(65 + hingeEdge)}.`,
+    );
+    setMeshAngle(0);
+  };
+
+  const deleteSelectedFace = () => {
+    if (!selectedFace) {
+      setEditorNotice("Select a face before removing it.");
+      return;
+    }
+    commitFaces(
+      faces.filter((face) => face.id !== selectedFace.id),
+      `Removed ${selectedFace.id}. The surrounding facets remain independently editable.`,
+    );
+    setSelectedFaceId(null);
+    setSelectedVertex(null);
+    setMeshAngle(0);
+  };
+
+  const applyCreaseFold = () => {
+    if (!latestCrease || meshAngle === 0) {
+      setEditorNotice("Draw a crease and choose a non-zero angle before applying the region fold.");
+      return;
+    }
+    const degrees = meshAngle * (direction === "valley" ? 1 : -1);
+    commitFaces(
+      foldFacesAcrossCrease(faces, latestCrease, degrees, foldSide),
+      `Folded side ${foldSide} by ${meshAngle}° around the custom crease.`,
+    );
+    setMeshAngle(0);
+  };
+
+  const nudgeVertex = (delta: PaperPoint) => {
+    if (!selectedVertex) return;
+    const result = moveSharedVertex(faces, selectedVertex, delta);
+    commitFaces(result.faces, `Moved the selected vertex by (${delta.join(", ")}).`);
+    setSelectedVertex(result.point);
+  };
+
+  const subdivideSelectedCenter = () => {
+    if (!selectedFace) {
+      setEditorNotice("Select a face first, then use this action to divide its center.");
+      return;
+    }
+    subdivideAtPoint(selectedFace, faceCentroid(selectedFace));
+  };
+
+  const subdivideAll = () => {
+    if (faces.length > 55) {
+      setEditorNotice("The current mesh is already dense. Continue with local point subdivisions.");
+      return;
+    }
+    const next = faces.flatMap((face) =>
+      subdivideFaceAt(
+        face,
+        faceCentroid(face),
+        [`face-${faceId.current++}`, `face-${faceId.current++}`, `face-${faceId.current++}`],
+      ) ?? [face],
+    );
+    commitFaces(next, `Subdivided the entire sheet into ${next.length} editable faces.`);
+    setSelectedFaceId(null);
+  };
+
   const reset = () => {
+    if (mode === "advanced") {
+      setFaces(createInitialPaper());
+      setCreases([]);
+      setCreaseDraftStart(null);
+      setUndoStack([]);
+      setRedoStack([]);
+      setSelectedFaceId("face-1");
+      setSelectedVertex(null);
+      setMeshAngle(0);
+      setAdvancedTool("subdivide");
+      setEditorNotice("Mesh reset. Click anywhere on the paper to add a local subdivision.");
+      faceId.current = 3;
+      creaseId.current = 1;
+      return;
+    }
     setAxis("vertical");
     setAngle(54);
     setDirection("valley");
@@ -52,11 +313,12 @@ export default function StudioPage() {
   const downloadFold = () => {
     const project = {
       app: "Origamoo",
-      version: 1,
+      version: 2,
       mode,
       paper: { color, texture },
       freeFold: { axis, angle, direction },
       guidedFold: { shape, step: guideStep + 1 },
+      precisionMesh: { faces, creases, selectedTool: advancedTool },
     };
     const blob = new Blob([JSON.stringify(project, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -69,56 +331,77 @@ export default function StudioPage() {
     window.setTimeout(() => setSaved(false), 1800);
   };
 
-  const selectedStep = craneSteps[guideStep];
+  const renderToolRail = () => {
+    if (mode === "advanced") {
+      const tools: { tool: AdvancedTool; label: string; icon: React.ReactNode }[] = [
+        { tool: "select", label: "Face", icon: <MousePointer2 size={18} /> },
+        { tool: "subdivide", label: "Split", icon: <Network size={18} /> },
+        { tool: "crease", label: "Crease", icon: <PencilRuler size={18} /> },
+        { tool: "vertex", label: "Vertex", icon: <Move3D size={18} /> },
+        { tool: "delete", label: "Remove", icon: <Trash2 size={18} /> },
+      ];
+      return (
+        <>
+          {tools.map((item) => (
+            <button
+              className={`tool-button ${advancedTool === item.tool ? "is-active" : ""}`}
+              key={item.tool}
+              type="button"
+              title={toolHelp[item.tool]}
+              onClick={() => setTool(item.tool)}
+            >
+              {item.icon}
+              {item.label}
+            </button>
+          ))}
+          <div className="tool-divider" />
+          <button className="tool-button" type="button" title="Undo mesh edit" disabled={!undoStack.length} onClick={undoMesh}>
+            <Undo2 size={18} />
+            Undo
+          </button>
+          <button className="tool-button" type="button" title="Redo mesh edit" disabled={!redoStack.length} onClick={redoMesh}>
+            <Redo2 size={18} />
+            Redo
+          </button>
+        </>
+      );
+    }
+
+    return (
+      <>
+        <button className={`tool-button ${mode === "free" ? "is-active" : ""}`} type="button" title="Free crease" onClick={() => setMode("free")}>
+          <PencilRuler size={18} />
+          Crease
+        </button>
+        <button className="tool-button" type="button" title="Change fold direction" onClick={() => setDirection((value) => (value === "valley" ? "mountain" : "valley"))}>
+          <FlipHorizontal2 size={18} />
+          Flip
+        </button>
+        <button className={`tool-button ${autoRotate ? "is-active" : ""}`} type="button" title="Auto rotate model" onClick={() => setAutoRotate((value) => !value)}>
+          <RotateCw size={18} />
+          Rotate
+        </button>
+        <div className="tool-divider" />
+        <button className="tool-button" type="button" title="Reduce fold angle" onClick={() => setAngle((value) => Math.max(0, value - 15))}>
+          <Undo2 size={18} />
+          Undo
+        </button>
+        <button className="tool-button" type="button" title="Increase fold angle" onClick={() => setAngle((value) => Math.min(180, value + 15))}>
+          <Redo2 size={18} />
+          Redo
+        </button>
+      </>
+    );
+  };
 
   return (
     <main className="studio-page">
       <SiteHeader studio />
       <div className="studio-layout">
         <aside className="tool-rail" aria-label="Studio tools">
-          <button
-            className={`tool-button ${mode === "free" ? "is-active" : ""}`}
-            type="button"
-            title="Free crease"
-            onClick={() => setMode("free")}
-          >
-            <PencilRuler size={18} />
-            Crease
-          </button>
-          <button
-            className="tool-button"
-            type="button"
-            title="Change fold direction"
-            onClick={() => setDirection((value) => (value === "valley" ? "mountain" : "valley"))}
-          >
-            <FlipHorizontal2 size={18} />
-            Flip
-          </button>
-          <button
-            className={`tool-button ${autoRotate ? "is-active" : ""}`}
-            type="button"
-            title="Auto rotate model"
-            onClick={() => setAutoRotate((value) => !value)}
-          >
-            <RotateCw size={18} />
-            Rotate
-          </button>
-          <div className="tool-divider" />
-          <button className="tool-button" type="button" title="Reduce fold angle" onClick={() => setAngle((value) => Math.max(0, value - 15))}>
-            <Undo2 size={18} />
-            Undo
-          </button>
-          <button className="tool-button" type="button" title="Increase fold angle" onClick={() => setAngle((value) => Math.min(180, value + 15))}>
-            <Redo2 size={18} />
-            Redo
-          </button>
+          {renderToolRail()}
           <div className="tool-rail-spacer" />
-          <button
-            className={`tool-button ${showGrid ? "is-active" : ""}`}
-            type="button"
-            title="Toggle grid"
-            onClick={() => setShowGrid((value) => !value)}
-          >
+          <button className={`tool-button ${showGrid ? "is-active" : ""}`} type="button" title="Toggle grid" onClick={() => setShowGrid((value) => !value)}>
             <Grid3X3 size={18} />
             Grid
           </button>
@@ -126,118 +409,211 @@ export default function StudioPage() {
 
         <section className="studio-stage" aria-label="Interactive 3D folding canvas">
           <div className="mode-switch" aria-label="Folding mode">
-            <button className={mode === "free" ? "is-active" : ""} type="button" onClick={() => setMode("free")}>
-              Free fold
-            </button>
-            <button className={mode === "guided" ? "is-active" : ""} type="button" onClick={() => setMode("guided")}>
-              Guided build
-            </button>
+            <button className={mode === "free" ? "is-active" : ""} type="button" onClick={() => setMode("free")}>Free fold</button>
+            <button className={mode === "advanced" ? "is-active" : ""} type="button" onClick={() => setMode("advanced")}>Precision mesh</button>
+            <button className={mode === "guided" ? "is-active" : ""} type="button" onClick={() => setMode("guided")}>Guided build</button>
           </div>
-          <OrigamiScene
-            shape={mode === "free" ? "paper" : shape}
-            color={color}
-            progress={mode === "guided" && shape === "crane" ? guideStep / (craneSteps.length - 1) : 1}
-            freeAxis={axis}
-            freeAngle={angle}
-            freeDirection={direction}
-            showGrid={showGrid}
-            autoRotate={autoRotate}
-            controls
-          />
-          <div className="stage-caption">
-            <strong>{mode === "free" ? `${axis} ${direction} fold` : `${shape} · ${guideStep + 1}/${craneSteps.length}`}</strong>
+
+          {mode === "advanced" ? (
+            <AdvancedPaperScene
+              faces={faces}
+              color={color}
+              selectedFaceId={selectedFaceId}
+              selectedVertex={selectedVertex}
+              activeTool={advancedTool}
+              previewAngle={advancedTool === "select" ? meshAngle : 0}
+              hingeEdge={hingeEdge}
+              foldDirection={direction}
+              creases={creases}
+              creaseDraftStart={creaseDraftStart}
+              showGrid={showGrid}
+              onFaceClick={handleAdvancedFaceClick}
+              onVertexClick={(point) => {
+                setSelectedVertex(point);
+                setEditorNotice("Vertex selected. Nudge it along any axis from the panel.");
+              }}
+            />
+          ) : (
+            <OrigamiScene
+              shape={mode === "free" ? "paper" : shape}
+              color={color}
+              progress={mode === "guided" && shape === "crane" ? guideStep / (craneSteps.length - 1) : 1}
+              freeAxis={axis}
+              freeAngle={angle}
+              freeDirection={direction}
+              showGrid={showGrid}
+              autoRotate={autoRotate}
+              controls
+            />
+          )}
+
+          <div className={`stage-caption ${mode === "advanced" ? "stage-caption--advanced" : ""}`}>
+            <strong>
+              {mode === "free"
+                ? `${axis} ${direction} fold`
+                : mode === "guided"
+                  ? `${shape} · ${guideStep + 1}/${craneSteps.length}`
+                  : `${faces.length} faces · ${vertexCount} vertices · ${creases.length} creases`}
+            </strong>
             {mode === "free"
               ? "Drag to orbit. Use the angle control to lift the active half of the sheet."
-              : shape === "crane"
-                ? selectedStep.short
-                : "Drag to inspect the finished model, then change its paper in the panel."}
+              : mode === "guided"
+                ? shape === "crane"
+                  ? selectedStep.short
+                  : "Drag to inspect the finished model, then change its paper in the panel."
+                : editorNotice}
           </div>
         </section>
 
         <aside className="property-panel" aria-label="Paper and fold properties">
           <div className="panel-heading">
-            <span>{mode === "free" ? "Independent workspace" : "Shape study"}</span>
-            <h1>{mode === "free" ? "Fold properties" : "Guided model"}</h1>
+            <span>
+              {mode === "free" ? "Independent workspace" : mode === "guided" ? "Shape study" : "Topology workspace"}
+            </span>
+            <h1>{mode === "free" ? "Fold properties" : mode === "guided" ? "Guided model" : "Precision editor"}</h1>
           </div>
 
-          {mode === "free" ? (
+          {mode === "advanced" && (
+            <>
+              <section className="panel-section mesh-summary" aria-label="Mesh statistics">
+                <div><strong>{faces.length}</strong><span>Faces</span></div>
+                <div><strong>{vertexCount}</strong><span>Vertices</span></div>
+                <div><strong>{creases.length}</strong><span>Creases</span></div>
+              </section>
+              <section className="panel-section">
+                <div className="panel-label"><span>Editing tool</span></div>
+                <div className="advanced-tool-options">
+                  <button className={advancedTool === "select" ? "is-active" : ""} type="button" onClick={() => setTool("select")}><MousePointer2 size={14} /> Face</button>
+                  <button className={advancedTool === "subdivide" ? "is-active" : ""} type="button" onClick={() => setTool("subdivide")}><Network size={14} /> Split</button>
+                  <button className={advancedTool === "crease" ? "is-active" : ""} type="button" onClick={() => setTool("crease")}><PencilRuler size={14} /> Crease</button>
+                  <button className={advancedTool === "vertex" ? "is-active" : ""} type="button" onClick={() => setTool("vertex")}><Move3D size={14} /> Vertex</button>
+                  <button className={advancedTool === "delete" ? "is-active danger-tool" : "danger-tool"} type="button" onClick={() => setTool("delete")}><Trash2 size={14} /> Remove</button>
+                </div>
+                <p className="editor-help">{toolHelp[advancedTool]}</p>
+              </section>
+
+              {advancedTool === "select" && (
+                <>
+                  <section className="panel-section">
+                    <div className="panel-label"><span>Selected face</span><strong>{selectedFace?.id ?? "None"}</strong></div>
+                    <div className="hinge-options" aria-label="Choose hinge edge">
+                      <button className={hingeEdge === 0 ? "is-active edge-a" : "edge-a"} type="button" onClick={() => setHingeEdge(0)}>A</button>
+                      <button className={hingeEdge === 1 ? "is-active edge-b" : "edge-b"} type="button" onClick={() => setHingeEdge(1)}>B</button>
+                      <button className={hingeEdge === 2 ? "is-active edge-c" : "edge-c"} type="button" onClick={() => setHingeEdge(2)}>C</button>
+                    </div>
+                  </section>
+                  <FoldAngleControl angle={meshAngle} setAngle={setMeshAngle} />
+                  <FoldDirection direction={direction} setDirection={setDirection} />
+                  <section className="panel-section compact-action">
+                    <button className="button-primary" type="button" onClick={applyFaceFold}>Apply face fold</button>
+                    <button className="danger-action" type="button" onClick={deleteSelectedFace}><Trash2 size={14} /> Remove selected face</button>
+                  </section>
+                </>
+              )}
+
+              {advancedTool === "subdivide" && (
+                <section className="panel-section">
+                  <div className="panel-label"><span>Subdivision</span><strong>Local</strong></div>
+                  <div className="mesh-actions">
+                    <button type="button" onClick={subdivideSelectedCenter}>Split selected center</button>
+                    <button type="button" onClick={subdivideAll}>Subdivide entire sheet</button>
+                  </div>
+                  <p className="editor-help">For an exact location, click directly inside any face on the 3D sheet.</p>
+                </section>
+              )}
+
+              {advancedTool === "crease" && (
+                <>
+                  <section className="panel-section">
+                    <div className="panel-label"><span>Custom crease</span><strong>{creaseDraftStart ? "Choose end" : latestCrease ? "Ready" : "Not drawn"}</strong></div>
+                    <div className="fold-direction">
+                      <button className={foldSide === "A" ? "is-active" : ""} type="button" onClick={() => setFoldSide("A")}>Fold side A</button>
+                      <button className={foldSide === "B" ? "is-active" : ""} type="button" onClick={() => setFoldSide("B")}>Fold side B</button>
+                    </div>
+                    {latestCrease && (
+                      <button className="text-action" type="button" onClick={() => setCreases((items) => items.slice(0, -1))}>Remove latest crease</button>
+                    )}
+                  </section>
+                  <FoldAngleControl angle={meshAngle} setAngle={setMeshAngle} />
+                  <FoldDirection direction={direction} setDirection={setDirection} />
+                  <section className="panel-section compact-action">
+                    <button className="button-primary" type="button" onClick={applyCreaseFold}>Fold across crease</button>
+                  </section>
+                </>
+              )}
+
+              {advancedTool === "vertex" && (
+                <section className="panel-section">
+                  <div className="panel-label"><span>Vertex coordinates</span><strong>{selectedVertex ? "Selected" : "None"}</strong></div>
+                  {selectedVertex ? (
+                    <>
+                      <div className="coordinate-readout">
+                        <span>X <strong>{selectedVertex[0].toFixed(2)}</strong></span>
+                        <span>Y <strong>{selectedVertex[1].toFixed(2)}</strong></span>
+                        <span>Z <strong>{selectedVertex[2].toFixed(2)}</strong></span>
+                      </div>
+                      <div className="vertex-nudges">
+                        <button type="button" onClick={() => nudgeVertex([-0.1, 0, 0])}>X−</button>
+                        <button type="button" onClick={() => nudgeVertex([0.1, 0, 0])}>X+</button>
+                        <button type="button" onClick={() => nudgeVertex([0, -0.1, 0])}>Y−</button>
+                        <button type="button" onClick={() => nudgeVertex([0, 0.1, 0])}>Y+</button>
+                        <button type="button" onClick={() => nudgeVertex([0, 0, -0.1])}>Z−</button>
+                        <button type="button" onClick={() => nudgeVertex([0, 0, 0.1])}>Z+</button>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="editor-help">Choose a white vertex handle on the paper to reveal precise movement controls.</p>
+                  )}
+                </section>
+              )}
+
+              {advancedTool === "delete" && (
+                <section className="panel-section delete-help">
+                  <Trash2 size={20} />
+                  <div>
+                    <div className="panel-label"><span>Remove paper</span><strong>Undoable</strong></div>
+                    <p className="editor-help">Click any face in the 3D sheet to cut that facet away. You can remove several neighboring facets to create openings and silhouettes.</p>
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+
+          {mode === "free" && (
             <>
               <section className="panel-section">
                 <div className="panel-label"><span>Crease axis</span></div>
                 <div className="axis-options">
                   {(["vertical", "horizontal", "diagonal"] as CreaseAxis[]).map((item) => (
-                    <button className={axis === item ? "is-active" : ""} key={item} type="button" onClick={() => setAxis(item)}>
-                      {item}
-                    </button>
+                    <button className={axis === item ? "is-active" : ""} key={item} type="button" onClick={() => setAxis(item)}>{item}</button>
                   ))}
                 </div>
               </section>
-              <section className="panel-section">
-                <div className="panel-label">
-                  <span>Fold angle</span>
-                  <strong>{angle}°</strong>
-                </div>
-                <input
-                  className="fold-range"
-                  style={{ "--progress": `${(angle / 180) * 100}%` } as CSSProperties}
-                  type="range"
-                  min="0"
-                  max="180"
-                  value={angle}
-                  aria-label="Fold angle"
-                  onChange={(event) => setAngle(Number(event.target.value))}
-                />
-                <div className="range-ticks"><span>Flat</span><span>90°</span><span>Closed</span></div>
-              </section>
-              <section className="panel-section">
-                <div className="panel-label"><span>Direction</span></div>
-                <div className="fold-direction">
-                  <button className={direction === "valley" ? "is-active" : ""} type="button" onClick={() => setDirection("valley")}>Valley</button>
-                  <button className={direction === "mountain" ? "is-active" : ""} type="button" onClick={() => setDirection("mountain")}>Mountain</button>
-                </div>
-              </section>
+              <FoldAngleControl angle={angle} setAngle={setAngle} />
+              <FoldDirection direction={direction} setDirection={setDirection} />
             </>
-          ) : (
+          )}
+
+          {mode === "guided" && (
             <>
               <section className="panel-section">
                 <div className="panel-label"><span>Model</span></div>
                 <div className="shape-options">
                   {shapes.map((item) => (
-                    <button
-                      className={shape === item.value ? "is-active" : ""}
-                      key={item.value}
-                      type="button"
-                      onClick={() => {
-                        setShape(item.value);
-                        setGuideStep(item.value === "crane" ? 0 : craneSteps.length - 1);
-                      }}
-                    >
-                      {item.label}
-                    </button>
+                    <button className={shape === item.value ? "is-active" : ""} key={item.value} type="button" onClick={() => { setShape(item.value); setGuideStep(item.value === "crane" ? 0 : craneSteps.length - 1); }}>{item.label}</button>
                   ))}
                 </div>
               </section>
               <section className="panel-section">
-                <div className="panel-label">
-                  <span>{shape === "crane" ? "Lesson progress" : "Model view"}</span>
-                  <strong>{shape === "crane" ? `${guideStep + 1}/${craneSteps.length}` : "Complete"}</strong>
-                </div>
+                <div className="panel-label"><span>{shape === "crane" ? "Lesson progress" : "Model view"}</span><strong>{shape === "crane" ? `${guideStep + 1}/${craneSteps.length}` : "Complete"}</strong></div>
                 {shape === "crane" ? (
                   <div className="stepper-controls">
-                    <button type="button" aria-label="Previous step" disabled={guideStep === 0} onClick={() => setGuideStep((value) => value - 1)}>
-                      <ChevronLeft size={17} />
-                    </button>
-                    <div className="stepper-dots">
-                      {craneSteps.map((_, index) => <i className={index <= guideStep ? "is-done" : ""} key={index} />)}
-                    </div>
-                    <button type="button" aria-label="Next step" disabled={guideStep === craneSteps.length - 1} onClick={() => setGuideStep((value) => value + 1)}>
-                      <ChevronRight size={17} />
-                    </button>
+                    <button type="button" aria-label="Previous step" disabled={guideStep === 0} onClick={() => setGuideStep((value) => value - 1)}><ChevronLeft size={17} /></button>
+                    <div className="stepper-dots">{craneSteps.map((_, index) => <i className={index <= guideStep ? "is-done" : ""} key={index} />)}</div>
+                    <button type="button" aria-label="Next step" disabled={guideStep === craneSteps.length - 1} onClick={() => setGuideStep((value) => value + 1)}><ChevronRight size={17} /></button>
                   </div>
                 ) : (
-                  <p style={{ color: "var(--muted)", fontSize: 12 }}>
-                    This finished study is ready to orbit and recolor. The full lesson is coming next.
-                  </p>
+                  <p className="editor-help">This finished study is ready to orbit and recolor.</p>
                 )}
               </section>
             </>
@@ -247,14 +623,7 @@ export default function StudioPage() {
             <div className="panel-label"><span>Paper color</span></div>
             <div className="color-options">
               {colors.map((item) => (
-                <button
-                  className={`color-swatch ${color === item ? "is-active" : ""}`}
-                  key={item}
-                  style={{ "--swatch": item } as CSSProperties}
-                  type="button"
-                  aria-label={`Use ${item} paper`}
-                  onClick={() => setColor(item)}
-                />
+                <button className={`color-swatch ${color === item ? "is-active" : ""}`} key={item} style={{ "--swatch": item } as CSSProperties} type="button" aria-label={`Use ${item} paper`} onClick={() => setColor(item)} />
               ))}
             </div>
           </section>
@@ -269,15 +638,48 @@ export default function StudioPage() {
           </section>
 
           <div className="panel-actions">
-            <button className="button-primary" type="button" onClick={downloadFold}>
-              <Download size={15} /> {saved ? "Fold saved" : "Save fold"}
-            </button>
-            <button className="button-secondary" type="button" onClick={reset}>
-              Reset workspace
-            </button>
+            <button className="button-primary" type="button" onClick={downloadFold}><Download size={15} /> {saved ? "Fold saved" : "Save fold"}</button>
+            <button className="button-secondary" type="button" onClick={reset}>Reset workspace</button>
           </div>
         </aside>
       </div>
     </main>
+  );
+}
+
+function FoldAngleControl({ angle, setAngle }: { angle: number; setAngle: (value: number) => void }) {
+  return (
+    <section className="panel-section">
+      <div className="panel-label"><span>Fold angle</span><strong>{angle}°</strong></div>
+      <input
+        className="fold-range"
+        style={{ "--progress": `${(angle / 180) * 100}%` } as CSSProperties}
+        type="range"
+        min="0"
+        max="180"
+        value={angle}
+        aria-label="Fold angle"
+        onChange={(event) => setAngle(Number(event.target.value))}
+      />
+      <div className="range-ticks"><span>Flat</span><span>90°</span><span>Closed</span></div>
+    </section>
+  );
+}
+
+function FoldDirection({
+  direction,
+  setDirection,
+}: {
+  direction: "valley" | "mountain";
+  setDirection: (value: "valley" | "mountain") => void;
+}) {
+  return (
+    <section className="panel-section">
+      <div className="panel-label"><span>Direction</span></div>
+      <div className="fold-direction">
+        <button className={direction === "valley" ? "is-active" : ""} type="button" onClick={() => setDirection("valley")}>Valley</button>
+        <button className={direction === "mountain" ? "is-active" : ""} type="button" onClick={() => setDirection("mountain")}>Mountain</button>
+      </div>
+    </section>
   );
 }

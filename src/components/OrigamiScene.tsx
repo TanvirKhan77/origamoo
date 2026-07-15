@@ -4,8 +4,9 @@ import { ContactShadows, Edges, Line, OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
+import type { LessonShape } from "@/data/lessons";
 
-export type OrigamiShape = "paper" | "crane" | "butterfly" | "fox" | "lotus" | "dragon" | "boat";
+export type OrigamiShape = "paper" | LessonShape;
 export type CreaseAxis = "vertical" | "horizontal" | "diagonal";
 
 type SceneProps = {
@@ -152,6 +153,124 @@ function Fox({ color }: { color: string }) {
   );
 }
 
+function Rabbit({ color }: { color: string }) {
+  return (
+    <group position={[0, -0.15, 0]}>
+      <mesh position={[0, 0.15, 0]} scale={[1.05, 1.1, 0.82]} rotation={[0, Math.PI / 4, 0]} castShadow>
+        <octahedronGeometry args={[0.92, 0]} />
+        <meshStandardMaterial color={color} roughness={0.88} flatShading />
+        <Edges color="#5f4d4a" transparent opacity={0.3} />
+      </mesh>
+      <PaperTriangle color={shade(color, 0.04)} points={[[-0.52, 0.7, 0], [-0.78, 2.55, -0.12], [-0.06, 0.88, 0.08]]} />
+      <PaperTriangle color={shade(color, -0.02)} points={[[0.52, 0.7, 0], [0.78, 2.55, -0.12], [0.06, 0.88, 0.08]]} />
+      <mesh position={[0, -0.42, 0.78]} rotation={[Math.PI / 2, 0, 0]}>
+        <coneGeometry args={[0.1, 0.3, 3]} />
+        <meshStandardMaterial color="#6b4d4f" />
+      </mesh>
+    </group>
+  );
+}
+
+function Elephant({ color }: { color: string }) {
+  return (
+    <group position={[0, -0.15, 0]} scale={0.9}>
+      <mesh position={[0, -0.25, -0.15]} scale={[1.4, 0.95, 1.05]} castShadow>
+        <octahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial color={color} roughness={0.9} flatShading />
+        <Edges color="#48525a" transparent opacity={0.28} />
+      </mesh>
+      <mesh position={[0, 0.52, 0.75]} scale={[0.82, 0.78, 0.72]} castShadow>
+        <octahedronGeometry args={[0.95, 0]} />
+        <meshStandardMaterial color={shade(color, 0.03)} roughness={0.9} flatShading />
+        <Edges color="#48525a" transparent opacity={0.28} />
+      </mesh>
+      <PaperTriangle color={shade(color, 0.08)} points={[[-0.32, 0.8, 0.55], [-1.62, 1.3, 0.28], [-0.85, -0.1, 0.68]]} />
+      <PaperTriangle color={shade(color, 0.01)} points={[[0.32, 0.8, 0.55], [1.62, 1.3, 0.28], [0.85, -0.1, 0.68]]} />
+      <mesh position={[0, -0.22, 1.2]} rotation={[0.1, 0, Math.PI]} castShadow>
+        <coneGeometry args={[0.19, 1.65, 4]} />
+        <meshStandardMaterial color={shade(color, -0.02)} roughness={0.9} flatShading />
+        <Edges color="#48525a" transparent opacity={0.28} />
+      </mesh>
+    </group>
+  );
+}
+
+function Frog({ color }: { color: string }) {
+  return (
+    <group position={[0, -0.4, 0]}>
+      <mesh scale={[1.45, 0.48, 1.12]} castShadow>
+        <octahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial color={color} roughness={0.9} flatShading />
+        <Edges color="#435538" transparent opacity={0.32} />
+      </mesh>
+      <PaperTriangle color={shade(color, -0.04)} points={[[-0.75, 0, 0], [-2.15, -0.2, 1.15], [-0.9, 0.02, 0.95]]} />
+      <PaperTriangle color={shade(color, -0.04)} points={[[0.75, 0, 0], [2.15, -0.2, 1.15], [0.9, 0.02, 0.95]]} />
+      <PaperTriangle color={shade(color, 0.05)} points={[[-0.85, 0.08, -0.3], [-1.75, 0.05, -1.28], [-0.18, 0.05, -0.85]]} />
+      <PaperTriangle color={shade(color, 0.05)} points={[[0.85, 0.08, -0.3], [1.75, 0.05, -1.28], [0.18, 0.05, -0.85]]} />
+    </group>
+  );
+}
+
+function Star({ color }: { color: string }) {
+  return (
+    <group position={[0, -0.15, 0]}>
+      {[0, 1, 2, 3, 4].map((index) => {
+        const angle = (index / 5) * Math.PI * 2;
+        return (
+          <mesh
+            key={index}
+            position={[Math.sin(angle) * 0.82, 0, Math.cos(angle) * 0.82]}
+            rotation={[0, angle, 0]}
+            scale={[0.48, 0.14, 1.45]}
+            castShadow
+          >
+            <octahedronGeometry args={[0.9, 0]} />
+            <meshStandardMaterial color={index % 2 ? color : shade(color, 0.07)} roughness={0.86} flatShading />
+            <Edges color="#6e571f" transparent opacity={0.28} />
+          </mesh>
+        );
+      })}
+    </group>
+  );
+}
+
+function Heart({ color }: { color: string }) {
+  return (
+    <group position={[0, -0.25, 0]} rotation={[0.08, 0, 0]}>
+      <mesh position={[-0.55, 0.48, 0]} scale={[0.9, 0.82, 0.45]} rotation={[0, 0, -0.35]} castShadow>
+        <octahedronGeometry args={[0.9, 0]} />
+        <meshStandardMaterial color={shade(color, 0.05)} roughness={0.88} flatShading />
+        <Edges color="#73333a" transparent opacity={0.26} />
+      </mesh>
+      <mesh position={[0.55, 0.48, 0]} scale={[0.9, 0.82, 0.45]} rotation={[0, 0, 0.35]} castShadow>
+        <octahedronGeometry args={[0.9, 0]} />
+        <meshStandardMaterial color={color} roughness={0.88} flatShading />
+        <Edges color="#73333a" transparent opacity={0.26} />
+      </mesh>
+      <PaperTriangle color={shade(color, -0.02)} points={[[-1.2, 0.45, 0], [1.2, 0.45, 0], [0, -1.75, 0]]} />
+    </group>
+  );
+}
+
+function Penguin({ color }: { color: string }) {
+  return (
+    <group position={[0, -0.2, 0]}>
+      <mesh scale={[0.9, 1.45, 0.72]} castShadow>
+        <octahedronGeometry args={[1.05, 0]} />
+        <meshStandardMaterial color={color} roughness={0.88} flatShading />
+        <Edges color="#273038" transparent opacity={0.34} />
+      </mesh>
+      <PaperTriangle color="#eee7d9" points={[[-0.55, 0.68, 0.63], [0.55, 0.68, 0.63], [0, -1.12, 0.72]]} edge="#8b8379" />
+      <PaperTriangle color={shade(color, -0.03)} points={[[-0.62, 0.48, 0], [-1.7, -0.35, -0.15], [-0.55, -0.45, 0.05]]} />
+      <PaperTriangle color={shade(color, -0.03)} points={[[0.62, 0.48, 0], [1.7, -0.35, -0.15], [0.55, -0.45, 0.05]]} />
+      <mesh position={[0, 0.82, 0.88]} rotation={[Math.PI / 2, 0, 0]}>
+        <coneGeometry args={[0.15, 0.52, 3]} />
+        <meshStandardMaterial color="#b88624" roughness={0.85} />
+      </mesh>
+    </group>
+  );
+}
+
 function Lotus({ color }: { color: string }) {
   return (
     <group position={[0, -0.25, 0]}>
@@ -292,13 +411,45 @@ function GuidedCrane({ color, progress }: { color: string; progress: number }) {
   return <Crane color={color} partial={progress < 0.91} />;
 }
 
+function EarlyFold({ color, progress }: { color: string; progress: number }) {
+  if (progress < 0.2) {
+    return (
+      <mesh rotation={[-Math.PI / 2, 0, Math.PI / 4]} receiveShadow castShadow>
+        <planeGeometry args={[3.35, 3.35]} />
+        <meshStandardMaterial color={color} roughness={0.9} side={THREE.DoubleSide} />
+        <Edges color="#61534c" transparent opacity={0.3} />
+      </mesh>
+    );
+  }
+  if (progress < 0.4) {
+    return <PaperTriangle color={color} points={[[-2, 0, -1.25], [2, 0, -1.25], [0, 0.08, 1.7]]} />;
+  }
+  if (progress < 0.6) {
+    return (
+      <mesh scale={[1.4, 0.28, 1.4]} rotation={[0, Math.PI / 4, 0]} castShadow>
+        <octahedronGeometry args={[1.25, 0]} />
+        <meshStandardMaterial color={color} roughness={0.9} flatShading />
+        <Edges color="#61534c" transparent opacity={0.3} />
+      </mesh>
+    );
+  }
+  return null;
+}
+
 function ShapeModel({ shape, color, progress }: { shape: OrigamiShape; color: string; progress: number }) {
   if (shape === "crane") return <GuidedCrane color={color} progress={progress} />;
+  if (progress < 0.6) return <EarlyFold color={color} progress={progress} />;
   if (shape === "butterfly") return <Butterfly color={color} />;
   if (shape === "fox") return <Fox color={color} />;
   if (shape === "lotus") return <Lotus color={color} />;
   if (shape === "dragon") return <Dragon color={color} />;
   if (shape === "boat") return <Boat color={color} />;
+  if (shape === "rabbit") return <Rabbit color={color} />;
+  if (shape === "elephant") return <Elephant color={color} />;
+  if (shape === "frog") return <Frog color={color} />;
+  if (shape === "star") return <Star color={color} />;
+  if (shape === "heart") return <Heart color={color} />;
+  if (shape === "penguin") return <Penguin color={color} />;
   return null;
 }
 

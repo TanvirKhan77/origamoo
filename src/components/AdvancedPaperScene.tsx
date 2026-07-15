@@ -1,0 +1,209 @@
+"use client";
+
+import { ContactShadows, Edges, Line, OrbitControls } from "@react-three/drei";
+import { Canvas } from "@react-three/fiber";
+import { useMemo } from "react";
+import * as THREE from "three";
+import {
+  type CreaseGuide,
+  type PaperFace,
+  type PaperPoint,
+  rotateFaceAroundEdge,
+  uniqueVertices,
+} from "@/lib/paperMesh";
+
+export type AdvancedTool = "select" | "subdivide" | "crease" | "vertex" | "delete";
+
+type AdvancedPaperSceneProps = {
+  faces: PaperFace[];
+  color: string;
+  selectedFaceId: string | null;
+  selectedVertex: PaperPoint | null;
+  activeTool: AdvancedTool;
+  previewAngle: number;
+  hingeEdge: number;
+  foldDirection: "valley" | "mountain";
+  creases: CreaseGuide[];
+  creaseDraftStart: PaperPoint | null;
+  showGrid: boolean;
+  onFaceClick: (faceId: string, point: PaperPoint) => void;
+  onVertexClick: (point: PaperPoint) => void;
+};
+
+function shade(color: string, amount: number) {
+  return new THREE.Color(color).offsetHSL(0, 0, amount).getStyle();
+}
+
+function FaceMesh({
+  face,
+  color,
+  selected,
+  previewAngle,
+  hingeEdge,
+  foldDirection,
+  onClick,
+}: {
+  face: PaperFace;
+  color: string;
+  selected: boolean;
+  previewAngle: number;
+  hingeEdge: number;
+  foldDirection: "valley" | "mountain";
+  onClick: (point: PaperPoint) => void;
+}) {
+  const renderedFace = useMemo(
+    () =>
+      selected && previewAngle !== 0
+        ? rotateFaceAroundEdge(face, hingeEdge, previewAngle * (foldDirection === "valley" ? 1 : -1))
+        : face,
+    [face, foldDirection, hingeEdge, previewAngle, selected],
+  );
+  const geometry = useMemo(() => {
+    const next = new THREE.BufferGeometry();
+    next.setAttribute("position", new THREE.Float32BufferAttribute(renderedFace.vertices.flat(), 3));
+    next.computeVertexNormals();
+    return next;
+  }, [renderedFace]);
+
+  return (
+    <group>
+      <mesh
+        geometry={geometry}
+        castShadow
+        receiveShadow
+        onClick={(event) => {
+          event.stopPropagation();
+          onClick([event.point.x, event.point.y, event.point.z]);
+        }}
+      >
+        <meshStandardMaterial
+          color={selected ? shade(color, 0.13) : shade(color, (face.depth % 3) * 0.018)}
+          emissive={selected ? "#6e0c16" : "#000000"}
+          emissiveIntensity={selected ? 0.08 : 0}
+          roughness={0.88}
+          side={THREE.DoubleSide}
+        />
+        <Edges color={selected ? "#b21e2b" : "#6e625a"} transparent opacity={selected ? 0.9 : 0.3} />
+      </mesh>
+      {selected && (
+        <>
+          <Line points={[renderedFace.vertices[0], renderedFace.vertices[1]]} color="#b21e2b" lineWidth={3} />
+          <Line points={[renderedFace.vertices[1], renderedFace.vertices[2]]} color="#485788" lineWidth={3} />
+          <Line points={[renderedFace.vertices[2], renderedFace.vertices[0]]} color="#a47614" lineWidth={3} />
+        </>
+      )}
+    </group>
+  );
+}
+
+function Scene({
+  faces,
+  color,
+  selectedFaceId,
+  selectedVertex,
+  activeTool,
+  previewAngle,
+  hingeEdge,
+  foldDirection,
+  creases,
+  creaseDraftStart,
+  showGrid,
+  onFaceClick,
+  onVertexClick,
+}: AdvancedPaperSceneProps) {
+  const vertices = useMemo(() => uniqueVertices(faces), [faces]);
+
+  return (
+    <>
+      <ambientLight intensity={1.55} />
+      <hemisphereLight args={["#fff8e9", "#8e8176", 1.45]} />
+      <directionalLight position={[4, 8, 5]} intensity={2.5} castShadow shadow-mapSize={[1024, 1024]} />
+      <directionalLight position={[-4, 3, -3]} intensity={0.65} color="#ccd8f2" />
+
+      <group>
+        {faces.map((face) => (
+          <FaceMesh
+            key={face.id}
+            face={face}
+            color={color}
+            selected={face.id === selectedFaceId}
+            previewAngle={previewAngle}
+            hingeEdge={hingeEdge}
+            foldDirection={foldDirection}
+            onClick={(point) => onFaceClick(face.id, point)}
+          />
+        ))}
+
+        {creases.map((crease, index) => (
+          <Line
+            key={crease.id}
+            points={[crease.start, crease.end]}
+            color={index === creases.length - 1 ? "#b21e2b" : "#9a817d"}
+            lineWidth={index === creases.length - 1 ? 3 : 1.5}
+            dashed
+            dashSize={0.12}
+            gapSize={0.08}
+          />
+        ))}
+
+        {creaseDraftStart && (
+          <mesh position={creaseDraftStart}>
+            <sphereGeometry args={[0.07, 16, 16]} />
+            <meshStandardMaterial color="#b21e2b" emissive="#b21e2b" emissiveIntensity={0.25} />
+          </mesh>
+        )}
+
+        {activeTool === "vertex" &&
+          vertices.map(({ key, point }) => {
+            const isSelected =
+              selectedVertex && new THREE.Vector3(...selectedVertex).distanceTo(new THREE.Vector3(...point)) < 0.0005;
+            return (
+              <mesh
+                key={key}
+                position={point}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onVertexClick([...point]);
+                }}
+              >
+                <sphereGeometry args={[isSelected ? 0.09 : 0.065, 16, 16]} />
+                <meshStandardMaterial
+                  color={isSelected ? "#b21e2b" : "#fffaf0"}
+                  emissive={isSelected ? "#b21e2b" : "#000000"}
+                  emissiveIntensity={isSelected ? 0.3 : 0}
+                />
+              </mesh>
+            );
+          })}
+      </group>
+
+      {showGrid && <gridHelper args={[12, 24, "#b9aa9c", "#ded6ca"]} position={[0, -1.28, 0]} />}
+      <ContactShadows position={[0, -1.25, 0]} opacity={0.3} scale={10} blur={2.8} far={6} />
+      <OrbitControls
+        makeDefault
+        enablePan={false}
+        minDistance={3.8}
+        maxDistance={10}
+        minPolarAngle={0.2}
+        maxPolarAngle={Math.PI / 2.02}
+        target={[0, 0.15, 0]}
+      />
+    </>
+  );
+}
+
+export function AdvancedPaperScene(props: AdvancedPaperSceneProps) {
+  return (
+    <div className="canvas-shell advanced-canvas">
+      <Canvas
+        camera={{ position: [4.9, 4.2, 5.8], fov: 39 }}
+        dpr={[1, 1.7]}
+        shadows
+        gl={{ antialias: true, alpha: true }}
+        fallback={<div className="library-empty">The precision editor requires WebGL.</div>}
+      >
+        <Scene {...props} />
+      </Canvas>
+    </div>
+  );
+}

@@ -54,12 +54,12 @@ export function LessonLibrary() {
 
       <div className="library-grid" aria-live="polite">
         {filtered.map((lesson) => {
-          const href = lesson.slug === "crane" ? "/learn/crane" : "/studio";
+          const href = `/learn/${lesson.slug}`;
           return (
             <article className="lesson-card" key={lesson.slug}>
               <div className="lesson-visual">
                 <OrigamiThumbnail shape={lesson.shape} color={lesson.accent} />
-                <span className="lesson-meta">{lesson.minutes} min · {lesson.steps} steps</span>
+                <span className="lesson-meta">{lesson.minutes} min · {lesson.guide.length} stages</span>
               </div>
               <div className="lesson-body">
                 <div className="lesson-kicker">
@@ -69,7 +69,7 @@ export function LessonLibrary() {
                 <h2 className="lesson-title">{lesson.title}</h2>
                 <p>{lesson.description}</p>
                 <Link className="lesson-link" href={href}>
-                  {lesson.slug === "crane" ? "Begin guided fold" : "Explore in studio"}
+                  Begin guided fold
                   <ArrowRight size={15} />
                 </Link>
               </div>
