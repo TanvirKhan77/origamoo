@@ -27,6 +27,33 @@ export type FreeFoldPlacement =
   | "corner-se"
   | "custom";
 
+export type CornerFoldPlacement = Extract<FreeFoldPlacement, `corner-${string}`>;
+
+export function isCornerFoldPlacement(
+  placement: FreeFoldPlacement,
+): placement is CornerFoldPlacement {
+  return placement.startsWith("corner-");
+}
+
+export function createCornerCrease(
+  placement: CornerFoldPlacement,
+  ratio: number,
+): FreeCrease {
+  const clampedRatio = Math.min(0.95, Math.max(0.05, ratio));
+  const offset = clampedRatio * 4;
+
+  switch (placement) {
+    case "corner-nw":
+      return [[-2 + offset, -2], [-2, -2 + offset]];
+    case "corner-ne":
+      return [[2, -2 + offset], [2 - offset, -2]];
+    case "corner-sw":
+      return [[-2, 2 - offset], [-2 + offset, 2]];
+    case "corner-se":
+      return [[2 - offset, 2], [2, 2 - offset]];
+  }
+}
+
 type PresetPlacement = Exclude<FreeFoldPlacement, "custom">;
 
 export const FREE_FOLD_PRESETS: Record<

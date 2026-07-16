@@ -144,6 +144,16 @@ function Scene({
           />
         ))}
 
+        {activeTool === "delete" && creases.flatMap((crease) => ([
+          { key: `${crease.id}-start`, point: crease.start, color: "#485788" },
+          { key: `${crease.id}-end`, point: crease.end, color: "#b21e2b" },
+        ])).map((handle) => (
+          <mesh key={handle.key} position={handle.point}>
+            <sphereGeometry args={[0.055, 16, 16]} />
+            <meshStandardMaterial color={handle.color} emissive={handle.color} emissiveIntensity={0.28} />
+          </mesh>
+        ))}
+
         {creaseDraftStart && (
           <mesh position={creaseDraftStart}>
             <sphereGeometry args={[0.07, 16, 16]} />

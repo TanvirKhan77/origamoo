@@ -24,7 +24,10 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { craneSteps } from "@/data/lessons";
 import {
   FREE_FOLD_PRESETS,
+  createCornerCrease,
   createSymmetricFoldOperations,
+  isCornerFoldPlacement,
+  type CornerFoldPlacement,
   type FreeCrease,
   type FreeCreasePoint,
   type FreeFoldOperation,
@@ -40,6 +43,7 @@ import {
   cloneFaces,
   closestFaceIdToPoint,
   createInitialPaper,
+  cutFacesAcrossCrease,
   faceCentroid,
   foldConnectedFacesAroundEdge,
   foldFacesAcrossCrease,
@@ -57,6 +61,8 @@ type StudioMode = "free" | "guided" | "advanced";
 const colors = ["#f2eee5", "#b21e2b", "#b88624", "#35404a", "#c8765d"];
 const MAX_FREE_FOLDS = 32;
 const freeFoldPlacements = Object.keys(FREE_FOLD_PRESETS) as Exclude<FreeFoldPlacement, "custom">[];
+const cornerFoldPlacements: CornerFoldPlacement[] = ["corner-nw", "corner-ne", "corner-sw", "corner-se"];
+const clampCornerEdgeRatio = (ratio: number) => Math.round(Math.min(0.95, Math.max(0.05, ratio)) * 100) / 100;
 const shapes: { value: Exclude<OrigamiShape, "paper">; label: string }[] = [
   { value: "crane", label: "Crane" },
   { value: "butterfly", label: "Butterfly" },
@@ -87,6 +93,8 @@ export default function StudioPage() {
   const [freeCrease, setFreeCrease] = useState<FreeCrease | null>(FREE_FOLD_PRESETS["center-vertical"].crease);
   const [freeFoldSide, setFreeFoldSide] = useState<FreeFoldSide>("A");
   const [symmetryCount, setSymmetryCount] = useState<FreeSymmetryCount>(1);
+  const [cornerEdgeRatio, setCornerEdgeRatio] = useState(0.5);
+  const [precisionCornerPlacement, setPrecisionCornerPlacement] = useState<CornerFoldPlacement>("corner-ne");
   const [freeCreaseDraftStart, setFreeCreaseDraftStart] = useState<FreeCreasePoint | null>(null);
   const [freeDrawing, setFreeDrawing] = useState(false);
   const [freeNotice, setFreeNotice] = useState("Choose a fold location or draw a crease anywhere on the paper.");
@@ -131,6 +139,25 @@ export default function StudioPage() {
     [faces, selectedFaceId, symmetryCount],
   );
   const freeFoldLabel = freePlacement === "custom" ? "Custom crease" : FREE_FOLD_PRESETS[freePlacement].label;
+  const precisionCornerCrease = useMemo(
+    () => createCornerCrease(precisionCornerPlacement, cornerEdgeRatio),
+    [cornerEdgeRatio, precisionCornerPlacement],
+  );
+  const precisionCornerGuides = useMemo<CreaseGuide[]>(() =>
+    createSymmetricFoldOperations({
+      id: "precision-corner-cut",
+      crease: precisionCornerCrease,
+      side: "A",
+      angle: 0,
+      direction: "valley",
+      label: "Adjustable corner cut",
+    }, symmetryCount).map((operation, index) => ({
+      id: `${operation.id}-guide-${index + 1}`,
+      start: [operation.crease[0][0], 0.025, operation.crease[0][1]],
+      end: [operation.crease[1][0], 0.025, operation.crease[1][1]],
+    })),
+    [precisionCornerCrease, symmetryCount],
+  );
   const freePreviewFolds = useMemo<FreeFoldOperation[]>(() => freeCrease
     ? createSymmetricFoldOperations({
         id: "free-fold-preview",
@@ -157,11 +184,26 @@ export default function StudioPage() {
 
   const chooseFreeFoldPlacement = (placement: Exclude<FreeFoldPlacement, "custom">) => {
     setFreePlacement(placement);
-    setFreeCrease(FREE_FOLD_PRESETS[placement].crease);
+    setFreeCrease(isCornerFoldPlacement(placement)
+      ? createCornerCrease(placement, cornerEdgeRatio)
+      : FREE_FOLD_PRESETS[placement].crease);
     setFreeFoldSide("A");
     setFreeCreaseDraftStart(null);
     setFreeDrawing(false);
     setFreeNotice(`${FREE_FOLD_PRESETS[placement].label} selected. Choose the side, direction, and angle.`);
+  };
+
+  const moveCornerEdge = (ratio: number) => {
+    const nextRatio = clampCornerEdgeRatio(ratio);
+    setCornerEdgeRatio(nextRatio);
+    if (isCornerFoldPlacement(freePlacement)) {
+      setFreeCrease(createCornerCrease(freePlacement, nextRatio));
+    }
+    if (mode === "free") {
+      setFreeNotice(`Corner edge moved to ${Math.round(nextRatio * 100)}% along both neighboring sides. Symmetry copies stay synchronized.`);
+    } else if (mode === "advanced") {
+      setEditorNotice(`Corner cut guide moved to ${Math.round(nextRatio * 100)}%. Apply the cut when the preview is in the right position.`);
+    }
   };
 
   const beginCustomFreeCrease = () => {
@@ -430,6 +472,40 @@ export default function StudioPage() {
     setMeshAngle(0);
   };
 
+  const applySymmetricCornerCut = () => {
+    let nextFaces = faces;
+    let affectedFaces = 0;
+    let createdFaceIds: string[] = [];
+
+    precisionCornerGuides.forEach((guide) => {
+      const result = cutFacesAcrossCrease(
+        nextFaces,
+        guide,
+        "A",
+        () => `face-${faceId.current++}`,
+      );
+      nextFaces = result.faces;
+      affectedFaces += result.cutFaceCount;
+      createdFaceIds = [...createdFaceIds, ...result.createdFaceIds];
+    });
+
+    if (affectedFaces === 0 || nextFaces.length === faces.length && createdFaceIds.length === 0) {
+      setEditorNotice("The corner cut guide does not cross the current paper. Move the edge inward and try again.");
+      return;
+    }
+    if (nextFaces.length > 180) {
+      setEditorNotice("This cut would exceed the 180-face editing limit. Undo some subdivisions or use fewer symmetry copies.");
+      return;
+    }
+
+    commitFaces(
+      nextFaces,
+      `Applied a ${symmetryCount}-way ${FREE_FOLD_PRESETS[precisionCornerPlacement].label.toLowerCase()} cut at ${Math.round(cornerEdgeRatio * 100)}% edge distance.`,
+    );
+    setSelectedFaceId(createdFaceIds[0] ?? nextFaces[0]?.id ?? null);
+    setSelectedVertex(null);
+  };
+
   const applyCreaseFold = () => {
     if (!latestCrease || meshAngle === 0) {
       setEditorNotice("Draw a crease and choose a non-zero angle before applying the region fold.");
@@ -501,6 +577,8 @@ export default function StudioPage() {
       setSnapMode("grid");
       setSnapStep(0.25);
       setSymmetryCount(1);
+      setCornerEdgeRatio(0.5);
+      setPrecisionCornerPlacement("corner-ne");
       setMeasurementStart(null);
       setMeasurementEnd(null);
       setEditorNotice("Mesh reset. Click anywhere on the paper to add a local subdivision.");
@@ -512,6 +590,7 @@ export default function StudioPage() {
     setFreeCrease(FREE_FOLD_PRESETS["center-vertical"].crease);
     setFreeFoldSide("A");
     setSymmetryCount(1);
+    setCornerEdgeRatio(0.5);
     setFreeCreaseDraftStart(null);
     setFreeDrawing(false);
     setFreeNotice("Choose a fold location or draw a crease anywhere on the paper.");
@@ -528,19 +607,26 @@ export default function StudioPage() {
   const downloadFold = () => {
     const project = {
       app: "Origamoo",
-      version: 5,
+      version: 6,
       mode,
       paper: { color, texture },
       freeFold: {
         operations: freeFolds,
-        preview: { placement: freePlacement, crease: freeCrease, side: freeFoldSide, symmetry: symmetryCount, angle, direction },
+        preview: { placement: freePlacement, crease: freeCrease, cornerEdgeRatio, side: freeFoldSide, symmetry: symmetryCount, angle, direction },
       },
       guidedFold: { shape, step: guideStep + 1 },
       precisionMesh: {
         faces,
         creases,
         selectedTool: advancedTool,
-        aids: { symmetry: symmetryCount, snapMode, snapStep, measurementStart, measurementEnd },
+        aids: {
+          symmetry: symmetryCount,
+          snapMode,
+          snapStep,
+          measurementStart,
+          measurementEnd,
+          cornerCut: { placement: precisionCornerPlacement, edgeRatio: cornerEdgeRatio },
+        },
       },
     };
     const blob = new Blob([JSON.stringify(project, null, 2)], { type: "application/json" });
@@ -661,7 +747,7 @@ export default function StudioPage() {
               previewAngle={advancedTool === "select" ? meshAngle : 0}
               hingeEdge={hingeEdge}
               foldDirection={direction}
-              creases={creases}
+              creases={advancedTool === "delete" ? [...creases, ...precisionCornerGuides] : creases}
               creaseDraftStart={creaseDraftStart}
               measurementStart={measurementStart}
               measurementEnd={measurementEnd}
@@ -853,12 +939,38 @@ export default function StudioPage() {
               )}
 
               {advancedTool === "delete" && (
-                <section className="panel-section delete-help">
-                  <Trash2 size={20} />
-                  <div>
-                    <div className="panel-label"><span>Symmetry cut</span><strong>{symmetryCount}×</strong></div>
-                    <p className="editor-help">Click one face to cut its 1/2/4/8-way symmetric matches at once. Split symmetrically first for precise repeated openings.</p>
+                <section className="panel-section corner-cut-panel">
+                  <div className="corner-cut-heading">
+                    <Trash2 size={20} />
+                    <div>
+                      <div className="panel-label"><span>Movable corner cut</span><strong>{symmetryCount}×</strong></div>
+                      <p className="editor-help">Choose a corner, then move the preview edge before applying the cut.</p>
+                    </div>
                   </div>
+                  <div className="corner-placement-options" aria-label="Corner to cut">
+                    {cornerFoldPlacements.map((placement) => (
+                      <button
+                        className={precisionCornerPlacement === placement ? "is-active" : ""}
+                        key={placement}
+                        type="button"
+                        onClick={() => {
+                          setPrecisionCornerPlacement(placement);
+                          setEditorNotice(`${FREE_FOLD_PRESETS[placement].label} selected. Move the edge, then apply the symmetric cut.`);
+                        }}
+                      >
+                        {FREE_FOLD_PRESETS[placement].shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                  <CornerEdgeControl
+                    ratio={cornerEdgeRatio}
+                    crease={precisionCornerCrease}
+                    onChange={moveCornerEdge}
+                  />
+                  <button className="danger-action corner-cut-apply" type="button" onClick={applySymmetricCornerCut}>
+                    <Trash2 size={14} /> Apply {symmetryCount === 1 ? "corner cut" : `${symmetryCount}-way corner cut`}
+                  </button>
+                  <p className="editor-help">You can still click a mesh face to remove its symmetric matches directly. Undo restores either type of cut.</p>
                 </section>
               )}
             </>
@@ -885,6 +997,13 @@ export default function StudioPage() {
                 </div>
                 <p className="editor-help free-fold-help">{freeDrawing ? "Orbiting is paused while you place two crease points." : "Corner presets fold the small flap. Choose side B to fold the rest of the sheet instead."}</p>
               </section>
+              {isCornerFoldPlacement(freePlacement) && freeCrease && (
+                <section className="panel-section corner-edge-panel">
+                  <div className="panel-label"><span>Manual corner edge</span><strong>Live</strong></div>
+                  <CornerEdgeControl ratio={cornerEdgeRatio} crease={freeCrease} onChange={moveCornerEdge} />
+                  <p className="editor-help free-fold-help">The two handles move along the neighboring paper edges. Every symmetry copy uses this exact position.</p>
+                </section>
+              )}
               <section className="panel-section">
                 <div className="panel-label"><span>Symmetry repeat</span><strong>{symmetryCount}×</strong></div>
                 <div className="symmetry-options">
@@ -1004,6 +1123,44 @@ export default function StudioPage() {
         </aside>
       </div>
     </main>
+  );
+}
+
+function CornerEdgeControl({
+  ratio,
+  crease,
+  onChange,
+}: {
+  ratio: number;
+  crease: FreeCrease;
+  onChange: (ratio: number) => void;
+}) {
+  const percentage = Math.round(ratio * 100);
+  const areaPercentage = 50 * ratio * ratio;
+  return (
+    <div className="corner-edge-control">
+      <div className="panel-label"><span>Edge distance</span><strong>{percentage}%</strong></div>
+      <input
+        className="fold-range corner-edge-range"
+        style={{ "--progress": `${((ratio - 0.05) / 0.9) * 100}%` } as CSSProperties}
+        type="range"
+        min="0.05"
+        max="0.95"
+        step="0.01"
+        value={ratio}
+        aria-label="Move corner cut edge"
+        onChange={(event) => onChange(Number(event.target.value))}
+      />
+      <div className="range-ticks"><span>Small corner</span><span>{areaPercentage.toFixed(1)}% area</span><span>Large corner</span></div>
+      <div className="corner-edge-coordinates" aria-label="Corner edge endpoint coordinates">
+        <span>Start <strong>X {crease[0][0].toFixed(2)} · Z {crease[0][1].toFixed(2)}</strong></span>
+        <span>End <strong>X {crease[1][0].toFixed(2)} · Z {crease[1][1].toFixed(2)}</strong></span>
+      </div>
+      <div className="corner-edge-nudges">
+        <button type="button" disabled={ratio <= 0.05} onClick={() => onChange(ratio - 0.01)}>Move in −1%</button>
+        <button type="button" disabled={ratio >= 0.95} onClick={() => onChange(ratio + 0.01)}>Move out +1%</button>
+      </div>
+    </div>
   );
 }
 

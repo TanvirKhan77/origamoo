@@ -258,6 +258,90 @@ export function foldFacesAcrossCrease(
   });
 }
 
+function signedDistanceFromCrease(point: PaperPoint, crease: CreaseGuide) {
+  const lineX = crease.end[0] - crease.start[0];
+  const lineZ = crease.end[2] - crease.start[2];
+  return lineX * (point[2] - crease.start[2]) - lineZ * (point[0] - crease.start[0]);
+}
+
+function interpolateAtCrease(
+  start: PaperPoint,
+  end: PaperPoint,
+  startDistance: number,
+  endDistance: number,
+): PaperPoint {
+  const ratio = startDistance / (startDistance - endDistance);
+  return [
+    start[0] + (end[0] - start[0]) * ratio,
+    start[1] + (end[1] - start[1]) * ratio,
+    start[2] + (end[2] - start[2]) * ratio,
+  ];
+}
+
+export function cutFacesAcrossCrease(
+  faces: PaperFace[],
+  crease: CreaseGuide,
+  sideToRemove: "A" | "B",
+  createId: () => string,
+): { faces: PaperFace[]; createdFaceIds: string[]; cutFaceCount: number } {
+  const lineLength = Math.hypot(
+    crease.end[0] - crease.start[0],
+    crease.end[2] - crease.start[2],
+  );
+  if (lineLength < 0.000001) return { faces, createdFaceIds: [], cutFaceCount: 0 };
+
+  const createdFaceIds: string[] = [];
+  let cutFaceCount = 0;
+  const epsilon = 0.000001;
+  const keepPoint = (distance: number) => sideToRemove === "A"
+    ? distance <= epsilon
+    : distance >= -epsilon;
+
+  const nextFaces = faces.flatMap((face): PaperFace[] => {
+    const distances = face.vertices.map((point) => signedDistanceFromCrease(point, crease));
+    const keptVertices = distances.filter(keepPoint).length;
+    if (keptVertices === 3) return [face];
+    cutFaceCount += 1;
+    if (keptVertices === 0) return [];
+
+    const clipped: PaperPoint[] = [];
+    face.vertices.forEach((current, index) => {
+      const previousIndex = (index + face.vertices.length - 1) % face.vertices.length;
+      const previous = face.vertices[previousIndex];
+      const currentDistance = distances[index];
+      const previousDistance = distances[previousIndex];
+      const currentKept = keepPoint(currentDistance);
+      const previousKept = keepPoint(previousDistance);
+
+      if (currentKept && !previousKept) {
+        clipped.push(interpolateAtCrease(previous, current, previousDistance, currentDistance));
+      }
+      if (currentKept) clipped.push(current);
+      if (!currentKept && previousKept) {
+        clipped.push(interpolateAtCrease(previous, current, previousDistance, currentDistance));
+      }
+    });
+
+    const deduplicated = clipped.filter((point, index) => {
+      const previous = clipped[(index + clipped.length - 1) % clipped.length];
+      return new THREE.Vector3(...point).distanceTo(new THREE.Vector3(...previous)) > 0.00001;
+    });
+    if (deduplicated.length < 3) return [];
+
+    const pieces: PaperFace[] = [];
+    for (let index = 1; index < deduplicated.length - 1; index += 1) {
+      const vertices = [deduplicated[0], deduplicated[index], deduplicated[index + 1]] as PaperFace["vertices"];
+      if (triangleArea(...vertices) < 0.00001) continue;
+      const id = createId();
+      createdFaceIds.push(id);
+      pieces.push({ id, depth: face.depth, vertices });
+    }
+    return pieces;
+  });
+
+  return { faces: nextFaces, createdFaceIds, cutFaceCount };
+}
+
 export function faceCentroid(face: PaperFace): PaperPoint {
   return [
     face.vertices.reduce((sum, point) => sum + point[0], 0) / 3,

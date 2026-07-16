@@ -433,15 +433,26 @@ function FreePaper({
         <FoldSurface pieces={movingPieces} color={color} edgeColor={edgeColor} onPaperClick={clickHandler} />
       )}
       {creaseLines.map(({ fold, points }) => points.length >= 2 && (
-        <Line
-          key={fold.id}
-          points={points.map((point) => [point[0], point[1] + 0.018, point[2]])}
-          color={fold.direction === "valley" ? "#485788" : "#b21e2b"}
-          lineWidth={1.8}
-          dashed
-          dashSize={0.14}
-          gapSize={0.1}
-        />
+        <group key={fold.id}>
+          <Line
+            points={points.map((point) => [point[0], point[1] + 0.018, point[2]])}
+            color={fold.direction === "valley" ? "#485788" : "#b21e2b"}
+            lineWidth={1.8}
+            dashed
+            dashSize={0.14}
+            gapSize={0.1}
+          />
+          {[points[0], points.at(-1)!].map((point, index) => (
+            <mesh key={`${fold.id}-endpoint-${index}`} position={[point[0], point[1] + 0.035, point[2]]}>
+              <sphereGeometry args={[0.052, 16, 16]} />
+              <meshStandardMaterial
+                color={index === 0 ? "#485788" : "#b21e2b"}
+                emissive={index === 0 ? "#485788" : "#b21e2b"}
+                emissiveIntensity={0.28}
+              />
+            </mesh>
+          ))}
+        </group>
       ))}
       {draftPosition && (
         <mesh position={[draftPosition[0], draftPosition[1] + 0.035, draftPosition[2]]}>

@@ -1335,6 +1335,105 @@ svg {
   color: #74615e;
 }
 
+.corner-cut-heading {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 10px;
+  color: #9f1e29;
+}
+
+.corner-cut-heading .panel-label {
+  margin-bottom: 0;
+}
+
+.corner-cut-heading .editor-help {
+  color: #74615e;
+}
+
+.corner-placement-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.corner-placement-options button,
+.corner-edge-nudges button {
+  min-height: 34px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: #625852;
+  font-size: 8px;
+  font-weight: 800;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.corner-placement-options button:hover,
+.corner-placement-options button.is-active,
+.corner-edge-nudges button:hover:not(:disabled) {
+  color: #fff;
+  border-color: var(--indigo);
+  background: var(--indigo);
+}
+
+.corner-edge-control {
+  margin-top: 13px;
+}
+
+.corner-edge-panel .corner-edge-control {
+  margin-top: 0;
+}
+
+.corner-edge-control .panel-label {
+  margin-bottom: 0;
+}
+
+.corner-edge-range {
+  margin-top: 15px;
+}
+
+.corner-edge-coordinates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 11px;
+}
+
+.corner-edge-coordinates span {
+  display: grid;
+  gap: 3px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  color: #948981;
+  background: rgb(255 255 255 / 42%);
+  font-size: 8px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.corner-edge-coordinates strong {
+  color: var(--indigo);
+  font-size: 9px;
+  text-transform: none;
+}
+
+.corner-edge-nudges {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.corner-edge-nudges button:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.corner-cut-apply {
+  margin-top: 12px;
+}
+
 .axis-options,
 .shape-options {
   display: grid;
