@@ -1,7 +1,7 @@
 "use client";
 
 import type { CSSProperties } from "react";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -18,9 +18,17 @@ import {
   Undo2,
 } from "lucide-react";
 import { AdvancedPaperScene, type AdvancedTool } from "@/components/AdvancedPaperScene";
-import { OrigamiScene, type CreaseAxis, type OrigamiShape } from "@/components/OrigamiScene";
+import { OrigamiScene, type OrigamiShape } from "@/components/OrigamiScene";
 import { SiteHeader } from "@/components/SiteHeader";
 import { craneSteps } from "@/data/lessons";
+import {
+  FREE_FOLD_PRESETS,
+  type FreeCrease,
+  type FreeCreasePoint,
+  type FreeFoldOperation,
+  type FreeFoldPlacement,
+  type FreeFoldSide,
+} from "@/lib/freeFold";
 import {
   type CreaseGuide,
   type PaperFace,
@@ -38,6 +46,8 @@ import {
 type StudioMode = "free" | "guided" | "advanced";
 
 const colors = ["#f2eee5", "#b21e2b", "#b88624", "#35404a", "#c8765d"];
+const MAX_FREE_FOLDS = 32;
+const freeFoldPlacements = Object.keys(FREE_FOLD_PRESETS) as Exclude<FreeFoldPlacement, "custom">[];
 const shapes: { value: Exclude<OrigamiShape, "paper">; label: string }[] = [
   { value: "crane", label: "Crane" },
   { value: "butterfly", label: "Butterfly" },
@@ -63,7 +73,14 @@ const toolHelp: Record<AdvancedTool, string> = {
 
 export default function StudioPage() {
   const [mode, setMode] = useState<StudioMode>("free");
-  const [axis, setAxis] = useState<CreaseAxis>("vertical");
+  const [freePlacement, setFreePlacement] = useState<FreeFoldPlacement>("center-vertical");
+  const [freeCrease, setFreeCrease] = useState<FreeCrease | null>(FREE_FOLD_PRESETS["center-vertical"].crease);
+  const [freeFoldSide, setFreeFoldSide] = useState<FreeFoldSide>("A");
+  const [freeCreaseDraftStart, setFreeCreaseDraftStart] = useState<FreeCreasePoint | null>(null);
+  const [freeDrawing, setFreeDrawing] = useState(false);
+  const [freeNotice, setFreeNotice] = useState("Choose a fold location or draw a crease anywhere on the paper.");
+  const [freeFolds, setFreeFolds] = useState<FreeFoldOperation[]>([]);
+  const [freeFoldRedoStack, setFreeFoldRedoStack] = useState<FreeFoldOperation[]>([]);
   const [angle, setAngle] = useState(54);
   const [direction, setDirection] = useState<"valley" | "mountain">("valley");
   const [color, setColor] = useState(colors[0]);
@@ -88,11 +105,105 @@ export default function StudioPage() {
   const [editorNotice, setEditorNotice] = useState("Click anywhere on the paper to add your first local subdivision.");
   const faceId = useRef(3);
   const creaseId = useRef(1);
+  const freeFoldId = useRef(1);
 
   const selectedStep = craneSteps[guideStep];
   const selectedFace = faces.find((face) => face.id === selectedFaceId) ?? null;
   const latestCrease = creases.at(-1) ?? null;
   const vertexCount = uniqueVertices(faces).length;
+  const freeFoldLabel = freePlacement === "custom" ? "Custom crease" : FREE_FOLD_PRESETS[freePlacement].label;
+  const freePreviewFold = useMemo<FreeFoldOperation | null>(() => freeCrease ? {
+    id: "free-fold-preview",
+    crease: freeCrease,
+    side: freeFoldSide,
+    angle,
+    direction,
+    label: freeFoldLabel,
+  } : null, [angle, direction, freeCrease, freeFoldLabel, freeFoldSide]);
+
+  const chooseFreeFoldPlacement = (placement: Exclude<FreeFoldPlacement, "custom">) => {
+    setFreePlacement(placement);
+    setFreeCrease(FREE_FOLD_PRESETS[placement].crease);
+    setFreeFoldSide("A");
+    setFreeCreaseDraftStart(null);
+    setFreeDrawing(false);
+    setFreeNotice(`${FREE_FOLD_PRESETS[placement].label} selected. Choose the side, direction, and angle.`);
+  };
+
+  const beginCustomFreeCrease = () => {
+    setMode("free");
+    setFreePlacement("custom");
+    setFreeCrease(null);
+    setFreeFoldSide("A");
+    setFreeCreaseDraftStart(null);
+    setFreeDrawing(true);
+    setAngle(0);
+    setAutoRotate(false);
+    setFreeNotice("Click the first point of the crease directly on the paper.");
+  };
+
+  const handleFreePaperClick = (point: FreeCreasePoint) => {
+    if (!freeDrawing) return;
+    if (!freeCreaseDraftStart) {
+      setFreeCreaseDraftStart(point);
+      setFreeNotice("Crease start placed. Click a second point anywhere else on the paper.");
+      return;
+    }
+
+    const length = Math.hypot(point[0] - freeCreaseDraftStart[0], point[1] - freeCreaseDraftStart[1]);
+    if (length < 0.25) {
+      setFreeNotice("Place the second point farther from the first to create a useful fold line.");
+      return;
+    }
+
+    setFreeCrease([freeCreaseDraftStart, point]);
+    setFreeCreaseDraftStart(null);
+    setFreeDrawing(false);
+    setAngle(54);
+    setFreeNotice("Custom crease ready. Choose either side and adjust the fold angle.");
+  };
+
+  const applyFreeFold = () => {
+    if (freeDrawing || !freePreviewFold) {
+      setFreeNotice("Finish placing the crease before applying this fold.");
+      return;
+    }
+    if (angle === 0) {
+      setFreeNotice("Choose a non-zero angle before adding this fold to the model.");
+      return;
+    }
+    if (freeFolds.length >= MAX_FREE_FOLDS) {
+      setFreeNotice(`This workspace supports up to ${MAX_FREE_FOLDS} committed folds for responsive editing.`);
+      return;
+    }
+
+    const operation: FreeFoldOperation = {
+      ...freePreviewFold,
+      id: `free-fold-${freeFoldId.current++}`,
+    };
+    setFreeFolds((folds) => [...folds, operation]);
+    setFreeFoldRedoStack([]);
+    setAngle(0);
+    setFreeNotice(`Fold ${freeFolds.length + 1} committed. Choose another location or draw the next crease on the folded paper.`);
+  };
+
+  const undoFreeFold = () => {
+    const previous = freeFolds.at(-1);
+    if (!previous) return;
+    setFreeFolds((folds) => folds.slice(0, -1));
+    setFreeFoldRedoStack((folds) => [...folds, previous].slice(-MAX_FREE_FOLDS));
+    setAngle(0);
+    setFreeNotice(`Removed ${previous.label}. ${freeFolds.length - 1} committed ${freeFolds.length - 1 === 1 ? "fold remains" : "folds remain"}.`);
+  };
+
+  const redoFreeFold = () => {
+    const next = freeFoldRedoStack.at(-1);
+    if (!next) return;
+    setFreeFolds((folds) => [...folds, next].slice(-MAX_FREE_FOLDS));
+    setFreeFoldRedoStack((folds) => folds.slice(0, -1));
+    setAngle(0);
+    setFreeNotice(`Restored ${next.label}.`);
+  };
 
   const setTool = (tool: AdvancedTool) => {
     setAdvancedTool(tool);
@@ -305,21 +416,32 @@ export default function StudioPage() {
       creaseId.current = 1;
       return;
     }
-    setAxis("vertical");
+    setFreePlacement("center-vertical");
+    setFreeCrease(FREE_FOLD_PRESETS["center-vertical"].crease);
+    setFreeFoldSide("A");
+    setFreeCreaseDraftStart(null);
+    setFreeDrawing(false);
+    setFreeNotice("Choose a fold location or draw a crease anywhere on the paper.");
+    setFreeFolds([]);
+    setFreeFoldRedoStack([]);
     setAngle(54);
     setDirection("valley");
     setColor(colors[0]);
     setGuideStep(0);
     setAutoRotate(false);
+    freeFoldId.current = 1;
   };
 
   const downloadFold = () => {
     const project = {
       app: "Origamoo",
-      version: 2,
+      version: 4,
       mode,
       paper: { color, texture },
-      freeFold: { axis, angle, direction },
+      freeFold: {
+        operations: freeFolds,
+        preview: { placement: freePlacement, crease: freeCrease, side: freeFoldSide, angle, direction },
+      },
       guidedFold: { shape, step: guideStep + 1 },
       precisionMesh: { faces, creases, selectedTool: advancedTool },
     };
@@ -372,7 +494,7 @@ export default function StudioPage() {
 
     return (
       <>
-        <button className={`tool-button ${mode === "free" ? "is-active" : ""}`} type="button" title="Free crease" onClick={() => setMode("free")}>
+        <button className={`tool-button ${mode === "free" && freeDrawing ? "is-active" : ""}`} type="button" title="Draw a free crease anywhere" onClick={beginCustomFreeCrease}>
           <PencilRuler size={18} />
           Crease
         </button>
@@ -385,11 +507,23 @@ export default function StudioPage() {
           Rotate
         </button>
         <div className="tool-divider" />
-        <button className="tool-button" type="button" title="Reduce fold angle" onClick={() => setAngle((value) => Math.max(0, value - 15))}>
+        <button
+          className="tool-button"
+          type="button"
+          title={mode === "free" ? "Undo last committed fold" : "Reduce fold angle"}
+          disabled={mode === "free" && freeFolds.length === 0}
+          onClick={mode === "free" ? undoFreeFold : () => setAngle((value) => Math.max(0, value - 15))}
+        >
           <Undo2 size={18} />
           Undo
         </button>
-        <button className="tool-button" type="button" title="Increase fold angle" onClick={() => setAngle((value) => Math.min(180, value + 15))}>
+        <button
+          className="tool-button"
+          type="button"
+          title={mode === "free" ? "Redo committed fold" : "Increase fold angle"}
+          disabled={mode === "free" && freeFoldRedoStack.length === 0}
+          onClick={mode === "free" ? redoFreeFold : () => setAngle((value) => Math.min(180, value + 15))}
+        >
           <Redo2 size={18} />
           Redo
         </button>
@@ -441,9 +575,11 @@ export default function StudioPage() {
               shape={mode === "free" ? "paper" : shape}
               color={color}
               progress={mode === "guided" && shape === "crane" ? guideStep / (craneSteps.length - 1) : 1}
-              freeAxis={axis}
-              freeAngle={angle}
-              freeDirection={direction}
+              freeFolds={freeFolds}
+              freePreviewFold={freePreviewFold}
+              freeCreaseDraftStart={freeCreaseDraftStart}
+              freeDrawing={mode === "free" && freeDrawing}
+              onFreePaperClick={handleFreePaperClick}
               showGrid={showGrid}
               autoRotate={autoRotate}
               controls
@@ -453,13 +589,13 @@ export default function StudioPage() {
           <div className={`stage-caption ${mode === "advanced" ? "stage-caption--advanced" : ""}`}>
             <strong>
               {mode === "free"
-                ? `${axis} ${direction} fold`
+                ? `${freeFolds.length} ${freeFolds.length === 1 ? "fold" : "folds"} · ${freeFoldLabel} · side ${freeFoldSide}`
                 : mode === "guided"
                   ? `${shape} · ${guideStep + 1}/${craneSteps.length}`
                   : `${faces.length} faces · ${vertexCount} vertices · ${creases.length} creases`}
             </strong>
             {mode === "free"
-              ? "Drag to orbit. Use the angle control to lift the active half of the sheet."
+              ? freeNotice
               : mode === "guided"
                 ? shape === "crane"
                   ? selectedStep.short
@@ -585,15 +721,64 @@ export default function StudioPage() {
           {mode === "free" && (
             <>
               <section className="panel-section">
-                <div className="panel-label"><span>Crease axis</span></div>
-                <div className="axis-options">
-                  {(["vertical", "horizontal", "diagonal"] as CreaseAxis[]).map((item) => (
-                    <button className={axis === item ? "is-active" : ""} key={item} type="button" onClick={() => setAxis(item)}>{item}</button>
+                <div className="panel-label"><span>Fold location</span><strong>{freePlacement === "custom" ? "Anywhere" : "Preset"}</strong></div>
+                <div className="fold-placement-options">
+                  {freeFoldPlacements.map((placement) => (
+                    <button
+                      className={freePlacement === placement ? "is-active" : ""}
+                      key={placement}
+                      type="button"
+                      onClick={() => chooseFreeFoldPlacement(placement)}
+                    >
+                      {FREE_FOLD_PRESETS[placement].shortLabel}
+                    </button>
                   ))}
+                  <button className={freePlacement === "custom" ? "is-active custom-fold-option" : "custom-fold-option"} type="button" onClick={beginCustomFreeCrease}>
+                    <PencilRuler size={14} /> {freeDrawing ? "Click the paper…" : "Draw anywhere"}
+                  </button>
+                </div>
+                <p className="editor-help free-fold-help">{freeDrawing ? "Orbiting is paused while you place two crease points." : "Corner presets fold the small flap. Choose side B to fold the rest of the sheet instead."}</p>
+              </section>
+              <section className="panel-section">
+                <div className="panel-label"><span>Fold region</span><strong>Side {freeFoldSide}</strong></div>
+                <div className="fold-direction">
+                  <button className={freeFoldSide === "A" ? "is-active" : ""} type="button" onClick={() => setFreeFoldSide("A")}>Fold side A</button>
+                  <button className={freeFoldSide === "B" ? "is-active" : ""} type="button" onClick={() => setFreeFoldSide("B")}>Fold side B</button>
                 </div>
               </section>
-              <FoldAngleControl angle={angle} setAngle={setAngle} />
+              <FoldAngleControl angle={angle} setAngle={setAngle} disabled={freeDrawing || !freeCrease} />
               <FoldDirection direction={direction} setDirection={setDirection} />
+              <section className="panel-section compact-action free-fold-commit">
+                <button
+                  className="button-primary"
+                  type="button"
+                  disabled={freeDrawing || !freeCrease || angle === 0 || freeFolds.length >= MAX_FREE_FOLDS}
+                  onClick={applyFreeFold}
+                >
+                  Apply fold &amp; add another
+                </button>
+                <p className="editor-help">Applying keeps this fold in the model. Then choose a new preset or draw the next crease on the folded paper.</p>
+              </section>
+              <section className="panel-section free-fold-history">
+                <div className="panel-label"><span>Fold history</span><strong>{freeFolds.length}/{MAX_FREE_FOLDS}</strong></div>
+                {freeFolds.length > 0 ? (
+                  <ol>
+                    {freeFolds.slice(-4).map((fold, index, visibleFolds) => (
+                      <li key={fold.id}>
+                        <span>{freeFolds.length - visibleFolds.length + index + 1}</span>
+                        <strong>{fold.label}</strong>
+                        <small>{fold.angle}° · {fold.direction}</small>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="editor-help">No folds committed yet. Adjust the preview and apply your first fold.</p>
+                )}
+                <div className="free-fold-history-actions">
+                  <button type="button" disabled={!freeFolds.length} onClick={undoFreeFold}>Undo fold</button>
+                  <button type="button" disabled={!freeFoldRedoStack.length} onClick={redoFreeFold}>Redo fold</button>
+                </div>
+              </section>
             </>
           )}
 
@@ -665,7 +850,15 @@ export default function StudioPage() {
   );
 }
 
-function FoldAngleControl({ angle, setAngle }: { angle: number; setAngle: (value: number) => void }) {
+function FoldAngleControl({
+  angle,
+  setAngle,
+  disabled = false,
+}: {
+  angle: number;
+  setAngle: (value: number) => void;
+  disabled?: boolean;
+}) {
   return (
     <section className="panel-section">
       <div className="panel-label"><span>Fold angle</span><strong>{angle}°</strong></div>
@@ -676,6 +869,7 @@ function FoldAngleControl({ angle, setAngle }: { angle: number; setAngle: (value
         min="0"
         max="180"
         value={angle}
+        disabled={disabled}
         aria-label="Fold angle"
         onChange={(event) => setAngle(Number(event.target.value))}
       />

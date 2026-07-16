@@ -5,17 +5,26 @@ import { Canvas, useFrame } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
 import type { LessonShape } from "@/data/lessons";
+import {
+  type FreeCreasePoint,
+  type FreeFoldOperation,
+  type FreeFoldRenderedPiece,
+  buildFreeCreaseLine,
+  buildFreeFoldModel,
+  transformFreeFoldPoint,
+} from "@/lib/freeFold";
 
 export type OrigamiShape = "paper" | LessonShape;
-export type CreaseAxis = "vertical" | "horizontal" | "diagonal";
 
 type SceneProps = {
   shape?: OrigamiShape;
   color?: string;
   progress?: number;
-  freeAxis?: CreaseAxis;
-  freeAngle?: number;
-  freeDirection?: "valley" | "mountain";
+  freeFolds?: FreeFoldOperation[];
+  freePreviewFold?: FreeFoldOperation | null;
+  freeCreaseDraftStart?: FreeCreasePoint | null;
+  freeDrawing?: boolean;
+  onFreePaperClick?: (point: FreeCreasePoint) => void;
   showGrid?: boolean;
   autoRotate?: boolean;
   controls?: boolean;
@@ -324,56 +333,118 @@ function Dragon({ color }: { color: string }) {
   );
 }
 
-function FreePaper({
+function FoldSurface({
+  pieces,
   color,
-  axis,
-  angle,
-  direction,
+  edgeColor,
+  onPaperClick,
 }: {
+  pieces: FreeFoldRenderedPiece[];
   color: string;
-  axis: CreaseAxis;
-  angle: number;
-  direction: "valley" | "mountain";
+  edgeColor: string;
+  onPaperClick?: (point: FreeCreasePoint) => void;
 }) {
-  const radians = THREE.MathUtils.degToRad(angle) * (direction === "valley" ? 1 : -1);
-  const edgeColor = shade(color, -0.25);
-  const wrapperRotation = axis === "diagonal" ? Math.PI / 4 : 0;
+  const geometry = useMemo(() => {
+    const next = new THREE.BufferGeometry();
+    const positions: number[] = [];
+    const materialCoordinates: number[] = [];
+    const indices: number[] = [];
 
-  if (axis === "horizontal") {
-    return (
-      <group rotation={[0, wrapperRotation, 0]}>
-        <mesh position={[0, 0, -1]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow castShadow>
-          <planeGeometry args={[4, 2]} />
-          <meshStandardMaterial color={shade(color, 0.02)} roughness={0.9} side={THREE.DoubleSide} />
-          <Edges color={edgeColor} transparent opacity={0.28} />
-        </mesh>
-        <group rotation={[radians, 0, 0]}>
-          <mesh position={[0, 0, 1]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow castShadow>
-            <planeGeometry args={[4, 2]} />
-            <meshStandardMaterial color={color} roughness={0.9} side={THREE.DoubleSide} />
-            <Edges color={edgeColor} transparent opacity={0.28} />
-          </mesh>
-        </group>
-        <Line points={[[-2, 0.012, 0], [2, 0.012, 0]]} color={direction === "valley" ? "#485788" : "#b21e2b"} lineWidth={1.4} dashed dashSize={0.14} gapSize={0.1} />
-      </group>
-    );
-  }
+    pieces.forEach((piece) => {
+      const offset = positions.length / 3;
+      piece.points.forEach((point, index) => {
+        positions.push(...point);
+        materialCoordinates.push(
+          (piece.materialPoints[index][0] + 2) / 4,
+          (piece.materialPoints[index][1] + 2) / 4,
+        );
+      });
+      for (let index = 1; index < piece.points.length - 1; index += 1) {
+        indices.push(offset, offset + index, offset + index + 1);
+      }
+    });
+
+    next.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    next.setAttribute("uv", new THREE.Float32BufferAttribute(materialCoordinates, 2));
+    next.setIndex(indices);
+    next.computeVertexNormals();
+    return next;
+  }, [pieces]);
 
   return (
-    <group rotation={[0, wrapperRotation, 0]}>
-      <mesh position={[-1, 0, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow castShadow>
-        <planeGeometry args={[2, 4]} />
-        <meshStandardMaterial color={shade(color, 0.02)} roughness={0.9} side={THREE.DoubleSide} />
-        <Edges color={edgeColor} transparent opacity={0.28} />
-      </mesh>
-      <group rotation={[0, 0, -radians]}>
-        <mesh position={[1, 0, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow castShadow>
-          <planeGeometry args={[2, 4]} />
-          <meshStandardMaterial color={color} roughness={0.9} side={THREE.DoubleSide} />
-          <Edges color={edgeColor} transparent opacity={0.28} />
+    <mesh
+      geometry={geometry}
+      receiveShadow
+      castShadow
+      onClick={onPaperClick ? (event) => {
+        event.stopPropagation();
+        if (!event.uv) return;
+        onPaperClick([
+          THREE.MathUtils.clamp(event.uv.x * 4 - 2, -2, 2),
+          THREE.MathUtils.clamp(event.uv.y * 4 - 2, -2, 2),
+        ]);
+      } : undefined}
+    >
+      <meshStandardMaterial color={color} roughness={0.9} side={THREE.DoubleSide} />
+      <Edges color={edgeColor} transparent opacity={0.34} />
+    </mesh>
+  );
+}
+
+function FreePaper({
+  color,
+  committedFolds,
+  previewFold,
+  creaseDraftStart,
+  drawing,
+  onPaperClick,
+}: {
+  color: string;
+  committedFolds: FreeFoldOperation[];
+  previewFold: FreeFoldOperation | null;
+  creaseDraftStart: FreeCreasePoint | null;
+  drawing: boolean;
+  onPaperClick: (point: FreeCreasePoint) => void;
+}) {
+  const pieces = useMemo(
+    () => buildFreeFoldModel(committedFolds, previewFold),
+    [committedFolds, previewFold],
+  );
+  const stationaryPieces = pieces.filter((piece) => !piece.previewMoving);
+  const movingPieces = pieces.filter((piece) => piece.previewMoving);
+  const creaseLine = useMemo(
+    () => previewFold ? buildFreeCreaseLine(previewFold.crease, committedFolds) : [],
+    [committedFolds, previewFold],
+  );
+  const draftPosition = useMemo(
+    () => creaseDraftStart ? transformFreeFoldPoint(creaseDraftStart, committedFolds) : null,
+    [committedFolds, creaseDraftStart],
+  );
+  const edgeColor = shade(color, -0.25);
+  const clickHandler = drawing ? onPaperClick : undefined;
+
+  return (
+    <group>
+      <FoldSurface pieces={stationaryPieces} color={shade(color, 0.02)} edgeColor={edgeColor} onPaperClick={clickHandler} />
+      {movingPieces.length > 0 && (
+        <FoldSurface pieces={movingPieces} color={color} edgeColor={edgeColor} onPaperClick={clickHandler} />
+      )}
+      {previewFold && creaseLine.length >= 2 && (
+        <Line
+          points={creaseLine.map((point) => [point[0], point[1] + 0.018, point[2]])}
+          color={previewFold.direction === "valley" ? "#485788" : "#b21e2b"}
+          lineWidth={1.8}
+          dashed
+          dashSize={0.14}
+          gapSize={0.1}
+        />
+      )}
+      {draftPosition && (
+        <mesh position={[draftPosition[0], draftPosition[1] + 0.035, draftPosition[2]]}>
+          <sphereGeometry args={[0.075, 18, 18]} />
+          <meshStandardMaterial color="#b21e2b" emissive="#b21e2b" emissiveIntensity={0.22} />
         </mesh>
-      </group>
-      <Line points={[[0, 0.012, -2], [0, 0.012, 2]]} color={direction === "valley" ? "#485788" : "#b21e2b"} lineWidth={1.4} dashed dashSize={0.14} gapSize={0.1} />
+      )}
     </group>
   );
 }
@@ -471,9 +542,11 @@ function SceneContents({
   shape,
   color,
   progress,
-  freeAxis,
-  freeAngle,
-  freeDirection,
+  freeFolds,
+  freePreviewFold,
+  freeCreaseDraftStart,
+  freeDrawing,
+  onFreePaperClick,
   showGrid,
   autoRotate,
   controls,
@@ -485,9 +558,16 @@ function SceneContents({
       <directionalLight position={[4, 7, 5]} intensity={2.4} castShadow shadow-mapSize={[1024, 1024]} />
       <directionalLight position={[-4, 2, -4]} intensity={0.7} color="#cdd7f1" />
 
-      <ModelTurntable autoRotate={autoRotate}>
+      <ModelTurntable autoRotate={autoRotate && !freeDrawing}>
         {shape === "paper" ? (
-          <FreePaper color={color} axis={freeAxis} angle={freeAngle} direction={freeDirection} />
+          <FreePaper
+            color={color}
+            committedFolds={freeFolds}
+            previewFold={freePreviewFold}
+            creaseDraftStart={freeCreaseDraftStart}
+            drawing={freeDrawing}
+            onPaperClick={onFreePaperClick}
+          />
         ) : (
           <ShapeModel shape={shape} color={color} progress={progress} />
         )}
@@ -498,6 +578,7 @@ function SceneContents({
       {controls && (
         <OrbitControls
           makeDefault
+          enabled={!freeDrawing}
           enablePan={false}
           minDistance={3.6}
           maxDistance={9}
@@ -514,16 +595,25 @@ export function OrigamiScene({
   shape = "crane",
   color = "#f2eee5",
   progress = 1,
-  freeAxis = "vertical",
-  freeAngle = 54,
-  freeDirection = "valley",
+  freeFolds = [],
+  freePreviewFold = {
+    id: "preview",
+    crease: [[0, -2], [0, 2]],
+    side: "A",
+    angle: 54,
+    direction: "valley",
+    label: "Vertical middle",
+  },
+  freeCreaseDraftStart = null,
+  freeDrawing = false,
+  onFreePaperClick = () => {},
   showGrid = true,
   autoRotate = false,
   controls = true,
   className = "",
 }: SceneProps) {
   return (
-    <div className={`canvas-shell ${className}`}>
+    <div className={`canvas-shell ${freeDrawing ? "free-draw-canvas" : ""} ${className}`}>
       <Canvas
         camera={{ position: [4.7, 3.2, 5.6], fov: 38 }}
         dpr={[1, 1.7]}
@@ -535,9 +625,11 @@ export function OrigamiScene({
           shape={shape}
           color={color}
           progress={Math.max(0, Math.min(1, progress))}
-          freeAxis={freeAxis}
-          freeAngle={freeAngle}
-          freeDirection={freeDirection}
+          freeFolds={freeFolds}
+          freePreviewFold={freePreviewFold}
+          freeCreaseDraftStart={freeCreaseDraftStart}
+          freeDrawing={freeDrawing}
+          onFreePaperClick={onFreePaperClick}
           showGrid={showGrid}
           autoRotate={autoRotate}
           controls={controls}
