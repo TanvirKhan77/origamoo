@@ -24,11 +24,16 @@
 
 html {
   scroll-behavior: smooth;
+  overflow-x: clip;
   background: var(--paper);
+  text-size-adjust: 100%;
 }
 
 body {
   min-height: 100vh;
+  min-height: 100dvh;
+  min-width: 280px;
+  overflow-x: clip;
   color: var(--ink);
   background-color: var(--paper);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.78' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.022'/%3E%3C/svg%3E");
@@ -41,6 +46,7 @@ body {
 button,
 input,
 select {
+  max-width: 100%;
   color: inherit;
   font: inherit;
 }
@@ -372,6 +378,11 @@ svg {
   height: 100%;
   overflow: hidden;
   background: #e9e3d8;
+}
+
+.canvas-shell canvas {
+  display: block;
+  touch-action: none;
 }
 
 .hero-canvas {
@@ -872,7 +883,8 @@ svg {
 /* Studio */
 .studio-page {
   height: 100vh;
-  min-height: 720px;
+  height: 100dvh;
+  min-height: 620px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1874,6 +1886,9 @@ svg {
 .guide-canvas {
   height: min(64vh, 650px);
   min-height: 460px;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  overflow: hidden;
   border: 1px solid var(--line);
   background: var(--paper-white);
   box-shadow: var(--shadow-paper);
@@ -2176,8 +2191,16 @@ svg {
 }
 
 @media (max-width: 900px) {
-  .header-inner {
-    width: min(100% - 32px, var(--max-width));
+  .header-inner,
+  .hero,
+  .studio-intro-inner,
+  .benefits,
+  .lesson-preview,
+  .philosophy,
+  .learn-page,
+  .footer-inner,
+  .guide-main {
+    width: min(100% - 40px, var(--max-width));
   }
 
   .header-cta {
@@ -2196,6 +2219,7 @@ svg {
     padding: 12px 24px 24px;
     border-bottom: 1px solid var(--line);
     background: rgba(247, 244, 236, 0.98);
+    box-shadow: 0 18px 30px rgba(59, 43, 35, 0.1);
   }
 
   .main-nav--open {
@@ -2218,7 +2242,8 @@ svg {
   .hero {
     min-height: auto;
     grid-template-columns: 1fr;
-    padding-top: 74px;
+    gap: 48px;
+    padding: 68px 0 76px;
   }
 
   .hero-copy {
@@ -2226,12 +2251,16 @@ svg {
   }
 
   .hero-visual {
-    height: 550px;
+    height: clamp(460px, 66vw, 550px);
   }
 
   .studio-intro-inner,
   .philosophy {
     grid-template-columns: 1fr;
+  }
+
+  .studio-intro-inner {
+    gap: 40px;
   }
 
   .studio-intro-copy {
@@ -2259,6 +2288,18 @@ svg {
     flex-direction: column;
   }
 
+  .section-heading-row {
+    margin-bottom: 44px;
+  }
+
+  .library-toolbar {
+    gap: 20px;
+  }
+
+  .filters {
+    width: 100%;
+  }
+
   .footer-inner {
     grid-template-columns: 1fr 1fr;
   }
@@ -2276,6 +2317,11 @@ svg {
     overflow: visible;
   }
 
+  .site-header--studio {
+    position: sticky;
+    top: 0;
+  }
+
   .studio-layout {
     min-height: calc(100vh - 68px);
     grid-template-columns: 64px minmax(0, 1fr);
@@ -2289,6 +2335,7 @@ svg {
     gap: 0 26px;
     border-left: 0;
     border-top: 1px solid var(--line);
+    overflow: visible;
   }
 
   .property-panel .panel-heading,
@@ -2298,6 +2345,8 @@ svg {
 
   .guide-main {
     grid-template-columns: 1fr;
+    gap: 48px;
+    padding-top: 42px;
   }
 
   .guide-sidebar {
@@ -2311,7 +2360,7 @@ svg {
   }
 
   .guide-canvas {
-    height: 540px;
+    height: clamp(480px, 68vw, 540px);
   }
 }
 
@@ -2328,6 +2377,16 @@ svg {
     width: min(100% - 32px, var(--max-width));
   }
 
+  .header-inner {
+    height: 68px;
+    gap: 16px;
+  }
+
+  .main-nav {
+    top: 68px;
+    padding-inline: 16px;
+  }
+
   .brand {
     font-size: 24px;
   }
@@ -2341,12 +2400,23 @@ svg {
     font-size: clamp(48px, 15vw, 68px);
   }
 
+  .section-title {
+    font-size: clamp(36px, 11vw, 50px);
+  }
+
   .hero {
-    padding-top: 54px;
+    gap: 38px;
+    padding: 52px 0 64px;
+  }
+
+  .hero-copy > p:not(.eyebrow),
+  .learn-hero > p:not(.eyebrow),
+  .philosophy-copy > p:not(.eyebrow) {
+    font-size: 16px;
   }
 
   .hero-visual {
-    height: 420px;
+    height: clamp(350px, 105vw, 430px);
   }
 
   .hero-visual::before {
@@ -2367,6 +2437,29 @@ svg {
     padding: 78px 0;
   }
 
+  .studio-intro-inner {
+    min-height: 0;
+    gap: 24px;
+    padding: 64px 0;
+  }
+
+  .studio-intro-copy p:not(.eyebrow) {
+    font-size: 15px;
+  }
+
+  .crease-demo {
+    height: 300px;
+  }
+
+  .section-heading-row {
+    gap: 18px;
+    margin-bottom: 36px;
+  }
+
+  .section-copy {
+    font-size: 16px;
+  }
+
   .benefit-grid,
   .lesson-grid,
   .library-grid {
@@ -2375,6 +2468,7 @@ svg {
 
   .benefit-card {
     min-height: 260px;
+    padding: 36px 28px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
@@ -2393,6 +2487,14 @@ svg {
     height: 250px;
   }
 
+  .lesson-body {
+    padding: 22px;
+  }
+
+  .lesson-body > p {
+    min-height: 0;
+  }
+
   .paper-stack {
     min-height: 350px;
   }
@@ -2404,6 +2506,7 @@ svg {
 
   .footer-inner {
     grid-template-columns: 1fr;
+    padding: 56px 0;
   }
 
   .footer-links {
@@ -2419,6 +2522,10 @@ svg {
     min-width: 0;
   }
 
+  .filter-chip {
+    min-height: 44px;
+  }
+
   .studio-page .header-inner {
     width: calc(100% - 24px);
   }
@@ -2429,7 +2536,7 @@ svg {
 
   .studio-layout {
     grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(510px, 72vh) auto;
+    grid-template-rows: auto minmax(460px, 72svh) auto;
   }
 
   .tool-rail {
@@ -2440,6 +2547,12 @@ svg {
     padding: 8px 12px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .tool-rail::-webkit-scrollbar {
+    display: none;
   }
 
   .tool-button {
@@ -2463,6 +2576,7 @@ svg {
   .property-panel {
     grid-row: 3;
     grid-template-columns: 1fr;
+    padding: 24px 20px calc(28px + env(safe-area-inset-bottom));
   }
 
   .property-panel .panel-heading,
@@ -2472,6 +2586,7 @@ svg {
 
   .mode-switch {
     top: 12px;
+    max-width: calc(100% - 24px);
   }
 
   .mode-switch button {
@@ -2487,11 +2602,12 @@ svg {
 
   .guide-main {
     padding-top: 34px;
+    gap: 38px;
   }
 
   .guide-canvas {
-    height: 430px;
-    min-height: 430px;
+    height: clamp(360px, 105vw, 430px);
+    min-height: 360px;
   }
 
   .guide-caption {
@@ -2513,6 +2629,281 @@ svg {
 
   .guide-phase-row > span:first-child {
     grid-column: 1 / -1;
+  }
+
+  .guide-breadcrumb {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 420px) {
+  .header-inner,
+  .hero,
+  .studio-intro-inner,
+  .benefits,
+  .lesson-preview,
+  .philosophy,
+  .learn-page,
+  .footer-inner,
+  .guide-main {
+    width: min(100% - 24px, var(--max-width));
+  }
+
+  .brand {
+    gap: 8px;
+    font-size: 22px;
+  }
+
+  .menu-button {
+    width: 42px;
+    height: 42px;
+  }
+
+  .main-nav a {
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+  }
+
+  .display-title,
+  .learn-hero .display-title {
+    font-size: clamp(42px, 14vw, 56px);
+  }
+
+  .eyebrow {
+    gap: 9px;
+    margin-bottom: 14px;
+    font-size: 10px;
+  }
+
+  .eyebrow::before {
+    width: 20px;
+  }
+
+  .hero {
+    padding-top: 42px;
+  }
+
+  .hero-copy > p:not(.eyebrow) {
+    margin: 22px 0 28px;
+  }
+
+  .hero-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .hero-actions a {
+    width: 100%;
+  }
+
+  .hero-note {
+    align-items: flex-start;
+    font-size: 11px;
+  }
+
+  .hero-note .rule {
+    flex: 0 0 24px;
+    margin-top: 8px;
+  }
+
+  .hero-visual {
+    height: clamp(330px, 112vw, 390px);
+  }
+
+  .canvas-badge {
+    left: 14px;
+    top: 14px;
+    padding: 7px 9px;
+    font-size: 8px;
+  }
+
+  .hero-visual > .canvas-hint {
+    right: 14px;
+    bottom: 14px;
+    font-size: 9px;
+  }
+
+  .crease-demo {
+    height: 250px;
+  }
+
+  .benefits,
+  .lesson-preview,
+  .philosophy,
+  .learn-page {
+    padding: 64px 0;
+  }
+
+  .benefit-card {
+    min-height: 0;
+    padding: 32px 22px;
+  }
+
+  .lesson-visual {
+    height: 220px;
+  }
+
+  .lesson-kicker {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .lesson-title {
+    font-size: 27px;
+  }
+
+  .paper-stack {
+    min-height: 290px;
+  }
+
+  .paper-stack span {
+    width: 190px;
+    height: 190px;
+  }
+
+  .footer-links {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .learn-hero {
+    margin-bottom: 42px;
+  }
+
+  .filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .filter-chip {
+    width: 100%;
+    padding-inline: 8px;
+  }
+
+  .studio-page .header-inner {
+    width: calc(100% - 20px);
+  }
+
+  .studio-page .brand {
+    font-size: 21px;
+  }
+
+  .studio-layout {
+    grid-template-rows: auto minmax(430px, 68svh) auto;
+  }
+
+  .tool-rail {
+    padding-inline: 8px;
+  }
+
+  .tool-button {
+    flex-basis: 50px;
+    min-height: 50px;
+  }
+
+  .mode-switch {
+    width: calc(100% - 24px);
+  }
+
+  .mode-switch button {
+    min-width: 0;
+    flex: 1;
+    padding: 8px 4px;
+    font-size: 8px;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .stage-caption {
+    padding: 10px 11px;
+    font-size: 10px;
+  }
+
+  .stage-caption strong {
+    font-size: 11px;
+  }
+
+  .property-panel {
+    padding-inline: 16px;
+  }
+
+  .panel-section {
+    padding: 18px 0;
+  }
+
+  .color-options {
+    flex-wrap: wrap;
+  }
+
+  .corner-edge-coordinates,
+  .corner-edge-nudges {
+    grid-template-columns: 1fr;
+  }
+
+  .free-fold-history li {
+    grid-template-columns: 22px minmax(0, 1fr);
+  }
+
+  .free-fold-history li small {
+    grid-column: 2;
+  }
+
+  .guide-main {
+    padding: 28px 0 56px;
+  }
+
+  .guide-title {
+    margin-bottom: 20px;
+    font-size: clamp(34px, 11vw, 44px);
+  }
+
+  .guide-canvas {
+    height: clamp(340px, 112vw, 390px);
+    min-height: 340px;
+  }
+
+  .guide-caption {
+    padding: 14px 15px;
+  }
+
+  .step-preview.is-active {
+    padding: 18px 15px;
+  }
+
+  .guide-actions {
+    gap: 7px;
+  }
+
+  .guide-actions .button-primary,
+  .guide-actions .button-secondary {
+    padding-inline: 8px;
+    font-size: 10px;
+    letter-spacing: 0.04em;
+  }
+}
+
+@media (max-height: 680px) and (min-width: 901px) {
+  .studio-page {
+    min-height: 560px;
+  }
+
+  .studio-page .header-inner {
+    height: 60px;
+  }
+
+  .tool-rail {
+    gap: 4px;
+    padding-block: 12px;
+  }
+
+  .tool-button {
+    min-height: 46px;
+  }
+
+  .property-panel {
+    padding-block: 18px;
   }
 }
 
