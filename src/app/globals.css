@@ -1402,6 +1402,7 @@ svg {
 
 .color-options {
   display: flex;
+  align-items: center;
   gap: 10px;
 }
 
@@ -1417,6 +1418,56 @@ svg {
 
 .color-swatch.is-active {
   box-shadow: 0 0 0 2px var(--red);
+}
+
+.color-wheel {
+  position: relative;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  place-items: center;
+  border: 2px solid var(--paper-white);
+  border-radius: 50%;
+  background: conic-gradient(#f23c3c, #f2d43c, #51c86a, #3cced8, #4b67e8, #bd4be8, #f23c3c);
+  box-shadow: 0 0 0 1px var(--line);
+  cursor: pointer;
+}
+
+.color-wheel.is-active {
+  box-shadow: 0 0 0 2px var(--red);
+}
+
+.color-wheel:focus-within {
+  outline: 2px solid var(--indigo);
+  outline-offset: 3px;
+}
+
+.color-wheel input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.color-wheel span {
+  width: 15px;
+  height: 15px;
+  border: 2px solid rgb(255 255 255 / 85%);
+  border-radius: 50%;
+  background: var(--selected-color);
+  box-shadow: 0 1px 3px rgb(50 37 31 / 35%);
+  pointer-events: none;
+}
+
+.color-wheel-label {
+  display: inline-block;
+  margin-top: 9px;
+  color: #746b65;
+  font-size: 11px;
+  cursor: pointer;
 }
 
 .texture-select {

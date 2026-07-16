@@ -8,7 +8,7 @@ import {
   type CreaseGuide,
   type PaperFace,
   type PaperPoint,
-  rotateFaceAroundEdge,
+  foldConnectedFacesAroundEdge,
   uniqueVertices,
 } from "@/lib/paperMesh";
 
@@ -38,32 +38,19 @@ function FaceMesh({
   face,
   color,
   selected,
-  previewAngle,
-  hingeEdge,
-  foldDirection,
   onClick,
 }: {
   face: PaperFace;
   color: string;
   selected: boolean;
-  previewAngle: number;
-  hingeEdge: number;
-  foldDirection: "valley" | "mountain";
   onClick: (point: PaperPoint) => void;
 }) {
-  const renderedFace = useMemo(
-    () =>
-      selected && previewAngle !== 0
-        ? rotateFaceAroundEdge(face, hingeEdge, previewAngle * (foldDirection === "valley" ? 1 : -1))
-        : face,
-    [face, foldDirection, hingeEdge, previewAngle, selected],
-  );
   const geometry = useMemo(() => {
     const next = new THREE.BufferGeometry();
-    next.setAttribute("position", new THREE.Float32BufferAttribute(renderedFace.vertices.flat(), 3));
+    next.setAttribute("position", new THREE.Float32BufferAttribute(face.vertices.flat(), 3));
     next.computeVertexNormals();
     return next;
-  }, [renderedFace]);
+  }, [face]);
 
   return (
     <group>
@@ -87,9 +74,9 @@ function FaceMesh({
       </mesh>
       {selected && (
         <>
-          <Line points={[renderedFace.vertices[0], renderedFace.vertices[1]]} color="#b21e2b" lineWidth={3} />
-          <Line points={[renderedFace.vertices[1], renderedFace.vertices[2]]} color="#485788" lineWidth={3} />
-          <Line points={[renderedFace.vertices[2], renderedFace.vertices[0]]} color="#a47614" lineWidth={3} />
+          <Line points={[face.vertices[0], face.vertices[1]]} color="#b21e2b" lineWidth={3} />
+          <Line points={[face.vertices[1], face.vertices[2]]} color="#485788" lineWidth={3} />
+          <Line points={[face.vertices[2], face.vertices[0]]} color="#a47614" lineWidth={3} />
         </>
       )}
     </group>
@@ -112,6 +99,15 @@ function Scene({
   onVertexClick,
 }: AdvancedPaperSceneProps) {
   const vertices = useMemo(() => uniqueVertices(faces), [faces]);
+  const renderedFaces = useMemo(() => {
+    if (!selectedFaceId || previewAngle === 0) return faces;
+    return foldConnectedFacesAroundEdge(
+      faces,
+      selectedFaceId,
+      hingeEdge,
+      previewAngle * (foldDirection === "valley" ? 1 : -1),
+    ).faces;
+  }, [faces, foldDirection, hingeEdge, previewAngle, selectedFaceId]);
 
   return (
     <>
@@ -121,15 +117,12 @@ function Scene({
       <directionalLight position={[-4, 3, -3]} intensity={0.65} color="#ccd8f2" />
 
       <group>
-        {faces.map((face) => (
+        {renderedFaces.map((face) => (
           <FaceMesh
             key={face.id}
             face={face}
             color={color}
             selected={face.id === selectedFaceId}
-            previewAngle={previewAngle}
-            hingeEdge={hingeEdge}
-            foldDirection={foldDirection}
             onClick={(point) => onFaceClick(face.id, point)}
           />
         ))}

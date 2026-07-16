@@ -28,9 +28,9 @@ import {
   cloneFaces,
   createInitialPaper,
   faceCentroid,
+  foldConnectedFacesAroundEdge,
   foldFacesAcrossCrease,
   moveSharedVertex,
-  rotateFaceAroundEdge,
   subdivideFaceAt,
   uniqueVertices,
 } from "@/lib/paperMesh";
@@ -54,7 +54,7 @@ const shapes: { value: Exclude<OrigamiShape, "paper">; label: string }[] = [
 ];
 
 const toolHelp: Record<AdvancedTool, string> = {
-  select: "Select a face, choose one of its colored edges as the hinge, preview the angle, then commit the fold.",
+  select: "Select a face and hinge edge. The connected flap follows the preview and folds with it without opening gaps.",
   subdivide: "Click anywhere inside a face to insert a vertex at that exact point and split the face into three smaller facets.",
   crease: "Click two surface points to draw a custom crease, then choose which side should fold around it.",
   vertex: "Select any vertex handle and nudge it along X, Y, or Z for precise shaping and small corrections.",
@@ -219,11 +219,14 @@ export default function StudioPage() {
       return;
     }
     const degrees = meshAngle * (direction === "valley" ? 1 : -1);
+    const result = foldConnectedFacesAroundEdge(faces, selectedFace.id, hingeEdge, degrees);
+    if (result.foldedFaceIds.length === 0) {
+      setEditorNotice("This hinge is too small or flat to produce a connected fold. Choose another edge.");
+      return;
+    }
     commitFaces(
-      faces.map((face) =>
-        face.id === selectedFace.id ? rotateFaceAroundEdge(face, hingeEdge, degrees) : face,
-      ),
-      `Folded ${selectedFace.id} ${meshAngle}° around edge ${String.fromCharCode(65 + hingeEdge)}.`,
+      result.faces,
+      `Folded ${result.foldedFaceIds.length} connected ${result.foldedFaceIds.length === 1 ? "face" : "faces"} ${meshAngle}° around edge ${String.fromCharCode(65 + hingeEdge)}.`,
     );
     setMeshAngle(0);
   };
@@ -505,7 +508,7 @@ export default function StudioPage() {
                   <FoldAngleControl angle={meshAngle} setAngle={setMeshAngle} />
                   <FoldDirection direction={direction} setDirection={setDirection} />
                   <section className="panel-section compact-action">
-                    <button className="button-primary" type="button" onClick={applyFaceFold}>Apply face fold</button>
+                    <button className="button-primary" type="button" onClick={applyFaceFold}>Apply connected fold</button>
                     <button className="danger-action" type="button" onClick={deleteSelectedFace}><Trash2 size={14} /> Remove selected face</button>
                   </section>
                 </>
@@ -620,12 +623,27 @@ export default function StudioPage() {
           )}
 
           <section className="panel-section">
-            <div className="panel-label"><span>Paper color</span></div>
+            <div className="panel-label"><span>Paper color</span><strong>{color.toUpperCase()}</strong></div>
             <div className="color-options">
               {colors.map((item) => (
                 <button className={`color-swatch ${color === item ? "is-active" : ""}`} key={item} style={{ "--swatch": item } as CSSProperties} type="button" aria-label={`Use ${item} paper`} onClick={() => setColor(item)} />
               ))}
+              <label
+                className={`color-wheel ${!colors.includes(color) ? "is-active" : ""}`}
+                style={{ "--selected-color": color } as CSSProperties}
+                title="Choose any paper color"
+              >
+                <input
+                  id="paper-color-wheel"
+                  type="color"
+                  value={color}
+                  aria-label="Choose any paper color"
+                  onChange={(event) => setColor(event.target.value)}
+                />
+                <span aria-hidden="true" />
+              </label>
             </div>
+            <label className="color-wheel-label" htmlFor="paper-color-wheel">Any color</label>
           </section>
           <section className="panel-section">
             <label className="panel-label" htmlFor="texture"><span>Texture</span></label>

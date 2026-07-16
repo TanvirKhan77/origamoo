@@ -84,6 +84,107 @@ export function rotateFaceAroundEdge(face: PaperFace, edge: number, degrees: num
   };
 }
 
+function edgeKey(start: PaperPoint, end: PaperPoint) {
+  return [pointKey(start), pointKey(end)].sort().join("|");
+}
+
+function edgeConnectedFaceIds(faces: PaperFace[], sourceFaceId: string) {
+  const ownersByEdge = new Map<string, string[]>();
+
+  faces.forEach((face) => {
+    face.vertices.forEach((point, index) => {
+      const key = edgeKey(point, face.vertices[(index + 1) % 3]);
+      const owners = ownersByEdge.get(key) ?? [];
+      owners.push(face.id);
+      ownersByEdge.set(key, owners);
+    });
+  });
+
+  const neighbors = new Map<string, Set<string>>();
+  ownersByEdge.forEach((owners) => {
+    owners.forEach((owner) => {
+      const adjacent = neighbors.get(owner) ?? new Set<string>();
+      owners.forEach((candidate) => {
+        if (candidate !== owner) adjacent.add(candidate);
+      });
+      neighbors.set(owner, adjacent);
+    });
+  });
+
+  const connected = new Set<string>();
+  const pending = [sourceFaceId];
+  while (pending.length > 0) {
+    const faceId = pending.pop()!;
+    if (connected.has(faceId)) continue;
+    connected.add(faceId);
+    neighbors.get(faceId)?.forEach((neighbor) => {
+      if (!connected.has(neighbor)) pending.push(neighbor);
+    });
+  }
+
+  return connected;
+}
+
+export function foldConnectedFacesAroundEdge(
+  faces: PaperFace[],
+  sourceFaceId: string,
+  edge: number,
+  degrees: number,
+): { faces: PaperFace[]; foldedFaceIds: string[] } {
+  const sourceFace = faces.find((face) => face.id === sourceFaceId);
+  if (!sourceFace || degrees === 0) return { faces, foldedFaceIds: [] };
+
+  const hingeIndex = ((edge % 3) + 3) % 3;
+  const start = sourceFace.vertices[hingeIndex];
+  const end = sourceFace.vertices[(hingeIndex + 1) % 3];
+  const opposite = sourceFace.vertices[(hingeIndex + 2) % 3];
+  const origin = new THREE.Vector3(...start);
+  const axis = new THREE.Vector3(...end).sub(origin);
+  if (axis.lengthSq() < 0.000001) return { faces, foldedFaceIds: [] };
+  axis.normalize();
+
+  // The selected face establishes which side of the hinge is the moving flap.
+  // Projecting its opposite vertex off the hinge gives a stable 3D side test,
+  // including after earlier folds have moved the paper out of the X/Z plane.
+  const movingSide = new THREE.Vector3(...opposite).sub(origin);
+  movingSide.addScaledVector(axis, -movingSide.dot(axis));
+  if (movingSide.lengthSq() < 0.000001) return { faces, foldedFaceIds: [] };
+  movingSide.normalize();
+
+  const connectedFaceIds = edgeConnectedFaceIds(faces, sourceFaceId);
+  const transformedVertices = new Map<string, { point: PaperPoint; moved: boolean }>();
+  const foldedFaceIds = new Set<string>();
+
+  const nextFaces = faces.map((face) => {
+    if (!connectedFaceIds.has(face.id)) return face;
+
+    let faceMoved = false;
+    const vertices = face.vertices.map((point) => {
+      const key = pointKey(point);
+      const cached = transformedVertices.get(key);
+      if (cached) {
+        if (cached.moved) faceMoved = true;
+        return cached.point;
+      }
+
+      const offset = new THREE.Vector3(...point).sub(origin);
+      const isOnMovingSide = offset.dot(movingSide) > 0.00005;
+      const nextPoint = isOnMovingSide
+        ? rotatePointAroundLine(point, start, end, degrees)
+        : point;
+      transformedVertices.set(key, { point: nextPoint, moved: isOnMovingSide });
+      if (isOnMovingSide) faceMoved = true;
+      return nextPoint;
+    }) as PaperFace["vertices"];
+
+    if (!faceMoved) return face;
+    foldedFaceIds.add(face.id);
+    return { ...face, vertices };
+  });
+
+  return { faces: nextFaces, foldedFaceIds: [...foldedFaceIds] };
+}
+
 function triangleArea(a: PaperPoint, b: PaperPoint, c: PaperPoint) {
   const ab = new THREE.Vector3(...b).sub(new THREE.Vector3(...a));
   const ac = new THREE.Vector3(...c).sub(new THREE.Vector3(...a));
