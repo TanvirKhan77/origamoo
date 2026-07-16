@@ -13,6 +13,7 @@ import {
 } from "@/lib/paperMesh";
 
 export type AdvancedTool = "select" | "subdivide" | "crease" | "vertex" | "measure" | "delete";
+const CLOSED_FOLD_MIN_ANGLE = 179.5;
 
 type AdvancedPaperSceneProps = {
   faces: PaperFace[];
@@ -86,6 +87,20 @@ function FaceMesh({
   );
 }
 
+function ClosedMeshCreaseShadow({ start, end }: { start: PaperPoint; end: PaperPoint }) {
+  const points: [PaperPoint, PaperPoint] = [
+    [start[0], start[1] + 0.024, start[2]],
+    [end[0], end[1] + 0.024, end[2]],
+  ];
+  return (
+    <group renderOrder={4}>
+      <Line points={points} color="#211a18" lineWidth={10} transparent opacity={0.07} depthWrite={false} />
+      <Line points={points} color="#2e2522" lineWidth={5} transparent opacity={0.16} depthWrite={false} />
+      <Line points={points} color="#372c28" lineWidth={1.5} transparent opacity={0.68} depthWrite={false} />
+    </group>
+  );
+}
+
 function Scene({
   faces,
   color,
@@ -105,14 +120,25 @@ function Scene({
   onVertexClick,
 }: AdvancedPaperSceneProps) {
   const vertices = useMemo(() => uniqueVertices(faces), [faces]);
-  const renderedFaces = useMemo(() => {
-    if (!selectedFaceId || previewAngle === 0) return faces;
+  const foldPreview = useMemo(() => {
+    if (!selectedFaceId || previewAngle === 0) return { faces, hinges: [] };
     const degrees = previewAngle * (foldDirection === "valley" ? 1 : -1);
-    return symmetryFaceIds.reduce(
-      (currentFaces, faceId) => foldConnectedFacesAroundEdge(currentFaces, faceId, hingeEdge, degrees).faces,
-      faces,
-    );
+    const hinges: { id: string; start: PaperPoint; end: PaperPoint }[] = [];
+    let nextFaces = faces;
+    symmetryFaceIds.forEach((faceId) => {
+      const sourceFace = nextFaces.find((face) => face.id === faceId);
+      if (sourceFace) {
+        hinges.push({
+          id: `${faceId}-closed-hinge`,
+          start: sourceFace.vertices[hingeEdge % 3],
+          end: sourceFace.vertices[(hingeEdge + 1) % 3],
+        });
+      }
+      nextFaces = foldConnectedFacesAroundEdge(nextFaces, faceId, hingeEdge, degrees).faces;
+    });
+    return { faces: nextFaces, hinges };
   }, [faces, foldDirection, hingeEdge, previewAngle, selectedFaceId, symmetryFaceIds]);
+  const renderedFaces = foldPreview.faces;
 
   return (
     <>
@@ -130,6 +156,10 @@ function Scene({
             selected={symmetryFaceIds.includes(face.id)}
             onClick={(point) => onFaceClick(face.id, point)}
           />
+        ))}
+
+        {previewAngle >= CLOSED_FOLD_MIN_ANGLE && foldPreview.hinges.map((hinge) => (
+          <ClosedMeshCreaseShadow key={hinge.id} start={hinge.start} end={hinge.end} />
         ))}
 
         {creases.map((crease, index) => (

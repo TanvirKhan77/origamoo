@@ -7,6 +7,7 @@ import * as THREE from "three";
 import type { LessonShape } from "@/data/lessons";
 import {
   type FreeCreasePoint,
+  type FreeFoldPoint3D,
   type FreeFoldOperation,
   type FreeFoldRenderedPiece,
   buildFreeCreaseLine,
@@ -30,6 +31,8 @@ type SceneProps = {
   controls?: boolean;
   className?: string;
 };
+
+const CLOSED_FOLD_MIN_ANGLE = 179.5;
 
 function shade(color: string, amount: number) {
   return new THREE.Color(color).offsetHSL(0, 0, amount).getStyle();
@@ -391,6 +394,38 @@ function FoldSurface({
   );
 }
 
+function ClosedFoldCreaseShadow({ points }: { points: FreeFoldPoint3D[] }) {
+  const raisedPoints = points.map((point): FreeFoldPoint3D => [point[0], point[1] + 0.024, point[2]]);
+  return (
+    <group renderOrder={4}>
+      <Line
+        points={raisedPoints}
+        color="#211a18"
+        lineWidth={10}
+        transparent
+        opacity={0.07}
+        depthWrite={false}
+      />
+      <Line
+        points={raisedPoints}
+        color="#2e2522"
+        lineWidth={5}
+        transparent
+        opacity={0.16}
+        depthWrite={false}
+      />
+      <Line
+        points={raisedPoints}
+        color="#372c28"
+        lineWidth={1.5}
+        transparent
+        opacity={0.68}
+        depthWrite={false}
+      />
+    </group>
+  );
+}
+
 function FreePaper({
   color,
   committedFolds,
@@ -419,6 +454,15 @@ function FreePaper({
     })),
     [committedFolds, previewFolds],
   );
+  const closedCreaseLines = useMemo(() => {
+    const allFolds = [...committedFolds, ...previewFolds];
+    return allFolds
+      .filter((fold) => fold.angle >= CLOSED_FOLD_MIN_ANGLE)
+      .map((fold) => ({
+        fold,
+        points: buildFreeCreaseLine(fold.crease, allFolds),
+      }));
+  }, [committedFolds, previewFolds]);
   const draftPosition = useMemo(
     () => creaseDraftStart ? transformFreeFoldPoint(creaseDraftStart, committedFolds) : null,
     [committedFolds, creaseDraftStart],
@@ -432,16 +476,21 @@ function FreePaper({
       {movingPieces.length > 0 && (
         <FoldSurface pieces={movingPieces} color={color} edgeColor={edgeColor} onPaperClick={clickHandler} />
       )}
+      {closedCreaseLines.map(({ fold, points }) => points.length >= 2 && (
+        <ClosedFoldCreaseShadow key={`${fold.id}-closed-shadow`} points={points} />
+      ))}
       {creaseLines.map(({ fold, points }) => points.length >= 2 && (
         <group key={fold.id}>
-          <Line
-            points={points.map((point) => [point[0], point[1] + 0.018, point[2]])}
-            color={fold.direction === "valley" ? "#485788" : "#b21e2b"}
-            lineWidth={1.8}
-            dashed
-            dashSize={0.14}
-            gapSize={0.1}
-          />
+          {fold.angle < CLOSED_FOLD_MIN_ANGLE && (
+            <Line
+              points={points.map((point) => [point[0], point[1] + 0.018, point[2]])}
+              color={fold.direction === "valley" ? "#485788" : "#b21e2b"}
+              lineWidth={1.8}
+              dashed
+              dashSize={0.14}
+              gapSize={0.1}
+            />
+          )}
           {[points[0], points.at(-1)!].map((point, index) => (
             <mesh key={`${fold.id}-endpoint-${index}`} position={[point[0], point[1] + 0.035, point[2]]}>
               <sphereGeometry args={[0.052, 16, 16]} />
