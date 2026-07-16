@@ -1,6 +1,8 @@
 import * as THREE from "three";
 
 export type PaperPoint = [number, number, number];
+export type MeshSnapMode = "off" | "grid" | "vertex" | "edge";
+export type MeshSymmetryCount = 1 | 2 | 4 | 8;
 
 export type PaperFace = {
   id: string;
@@ -262,4 +264,168 @@ export function faceCentroid(face: PaperFace): PaperPoint {
     face.vertices.reduce((sum, point) => sum + point[1], 0) / 3,
     face.vertices.reduce((sum, point) => sum + point[2], 0) / 3,
   ];
+}
+
+function closestPointOnSegment(point: PaperPoint, start: PaperPoint, end: PaperPoint) {
+  const source = new THREE.Vector3(...point);
+  const segmentStart = new THREE.Vector3(...start);
+  const segment = new THREE.Vector3(...end).sub(segmentStart);
+  const lengthSquared = segment.lengthSq();
+  if (lengthSquared < 0.000001) return { point: [...start] as PaperPoint, ratio: 0, distance: source.distanceTo(segmentStart) };
+  const ratio = THREE.MathUtils.clamp(source.sub(segmentStart).dot(segment) / lengthSquared, 0, 1);
+  const result = segmentStart.addScaledVector(segment, ratio);
+  return {
+    point: [result.x, result.y, result.z] as PaperPoint,
+    ratio,
+    distance: result.distanceTo(new THREE.Vector3(...point)),
+  };
+}
+
+export function snapPointToMesh(
+  point: PaperPoint,
+  faces: PaperFace[],
+  mode: MeshSnapMode,
+  gridSize: number,
+): PaperPoint {
+  if (mode === "off") return [...point];
+  if (mode === "grid") {
+    return [
+      Math.round(point[0] / gridSize) * gridSize,
+      point[1],
+      Math.round(point[2] / gridSize) * gridSize,
+    ];
+  }
+
+  const threshold = Math.max(0.28, gridSize * 1.5);
+  if (mode === "vertex") {
+    const nearest = uniqueVertices(faces).reduce<{ point: PaperPoint; distance: number } | null>((best, vertex) => {
+      const distance = new THREE.Vector3(...vertex.point).distanceTo(new THREE.Vector3(...point));
+      return !best || distance < best.distance ? { point: vertex.point, distance } : best;
+    }, null);
+    return nearest && nearest.distance <= threshold
+      ? [...nearest.point] as PaperPoint
+      : [...point] as PaperPoint;
+  }
+
+  const visitedEdges = new Set<string>();
+  const edgeCandidates: { point: PaperPoint; distance: number }[] = [];
+  faces.forEach((face) => {
+    face.vertices.forEach((start, index) => {
+      const end = face.vertices[(index + 1) % 3];
+      const key = edgeKey(start, end);
+      if (visitedEdges.has(key)) return;
+      visitedEdges.add(key);
+      const candidate = closestPointOnSegment(point, start, end);
+      edgeCandidates.push({ point: candidate.point, distance: candidate.distance });
+    });
+  });
+  edgeCandidates.sort((a, b) => a.distance - b.distance);
+  const nearestEdge = edgeCandidates[0];
+  return nearestEdge && nearestEdge.distance <= threshold
+    ? [...nearestEdge.point] as PaperPoint
+    : [...point] as PaperPoint;
+}
+
+export function splitFacesAtPoint(
+  faces: PaperFace[],
+  sourceFaceId: string,
+  point: PaperPoint,
+  createId: () => string,
+): { faces: PaperFace[]; createdFaceIds: string[]; splitFaceCount: number } | null {
+  const source = faces.find((face) => face.id === sourceFaceId);
+  if (!source || source.depth >= 7) return null;
+
+  const edgeCandidate = source.vertices.reduce<{
+    edge: number;
+    point: PaperPoint;
+    ratio: number;
+    distance: number;
+  } | null>((best, start, edge) => {
+    const candidate = closestPointOnSegment(point, start, source.vertices[(edge + 1) % 3]);
+    return !best || candidate.distance < best.distance ? { edge, ...candidate } : best;
+  }, null);
+
+  if (
+    edgeCandidate &&
+    edgeCandidate.distance <= 0.015 &&
+    edgeCandidate.ratio > 0.015 &&
+    edgeCandidate.ratio < 0.985
+  ) {
+    const edgeStart = source.vertices[edgeCandidate.edge];
+    const edgeEnd = source.vertices[(edgeCandidate.edge + 1) % 3];
+    const sharedEdgeKey = edgeKey(edgeStart, edgeEnd);
+    const targetIds = new Set(
+      faces
+        .filter((face) => face.vertices.some((start, index) => edgeKey(start, face.vertices[(index + 1) % 3]) === sharedEdgeKey))
+        .map((face) => face.id),
+    );
+    const createdFaceIds: string[] = [];
+    const nextFaces = faces.flatMap((face) => {
+      if (!targetIds.has(face.id)) return [face];
+      const edge = face.vertices.findIndex((start, index) => edgeKey(start, face.vertices[(index + 1) % 3]) === sharedEdgeKey);
+      if (edge < 0 || face.depth >= 7) return [face];
+      const a = face.vertices[edge];
+      const b = face.vertices[(edge + 1) % 3];
+      const c = face.vertices[(edge + 2) % 3];
+      const firstId = createId();
+      const secondId = createId();
+      createdFaceIds.push(firstId, secondId);
+      return [
+        { id: firstId, depth: face.depth + 1, vertices: [a, edgeCandidate.point, c] as PaperFace["vertices"] },
+        { id: secondId, depth: face.depth + 1, vertices: [edgeCandidate.point, b, c] as PaperFace["vertices"] },
+      ];
+    });
+    return { faces: nextFaces, createdFaceIds, splitFaceCount: targetIds.size };
+  }
+
+  const [a, b, c] = source.vertices;
+  const sourceArea = triangleArea(a, b, c);
+  const dividedArea = triangleArea(a, b, point) + triangleArea(b, c, point) + triangleArea(c, a, point);
+  if (Math.abs(dividedArea - sourceArea) > Math.max(0.0001, sourceArea * 0.001)) return null;
+
+  const ids: [string, string, string] = [createId(), createId(), createId()];
+  const pieces = subdivideFaceAt(source, point, ids);
+  if (!pieces) return null;
+  return {
+    faces: faces.flatMap((face) => face.id === sourceFaceId ? pieces : [face]),
+    createdFaceIds: ids,
+    splitFaceCount: 1,
+  };
+}
+
+export function symmetricPaperPoints(point: PaperPoint, count: MeshSymmetryCount) {
+  return Array.from({ length: count }, (_, index): PaperPoint => {
+    const radians = index * Math.PI * 2 / count;
+    const cosine = Math.cos(radians);
+    const sine = Math.sin(radians);
+    return [
+      point[0] * cosine - point[2] * sine,
+      point[1],
+      point[0] * sine + point[2] * cosine,
+    ];
+  });
+}
+
+export function symmetricFaceIds(
+  faces: PaperFace[],
+  sourceFaceId: string,
+  count: MeshSymmetryCount,
+) {
+  const source = faces.find((face) => face.id === sourceFaceId);
+  if (!source) return [];
+  const targets = symmetricPaperPoints(faceCentroid(source), count);
+  const selected = new Set<string>();
+  targets.forEach((target) => {
+    const nearestId = closestFaceIdToPoint(faces, target);
+    if (nearestId) selected.add(nearestId);
+  });
+  return [...selected];
+}
+
+export function closestFaceIdToPoint(faces: PaperFace[], point: PaperPoint) {
+  const nearest = faces.reduce<{ id: string; distance: number } | null>((best, face) => {
+    const distance = new THREE.Vector3(...faceCentroid(face)).distanceTo(new THREE.Vector3(...point));
+    return !best || distance < best.distance ? { id: face.id, distance } : best;
+  }, null);
+  return nearest?.id ?? null;
 }

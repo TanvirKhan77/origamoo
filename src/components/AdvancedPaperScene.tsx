@@ -12,12 +12,13 @@ import {
   uniqueVertices,
 } from "@/lib/paperMesh";
 
-export type AdvancedTool = "select" | "subdivide" | "crease" | "vertex" | "delete";
+export type AdvancedTool = "select" | "subdivide" | "crease" | "vertex" | "measure" | "delete";
 
 type AdvancedPaperSceneProps = {
   faces: PaperFace[];
   color: string;
   selectedFaceId: string | null;
+  symmetryFaceIds: string[];
   selectedVertex: PaperPoint | null;
   activeTool: AdvancedTool;
   previewAngle: number;
@@ -25,6 +26,8 @@ type AdvancedPaperSceneProps = {
   foldDirection: "valley" | "mountain";
   creases: CreaseGuide[];
   creaseDraftStart: PaperPoint | null;
+  measurementStart: PaperPoint | null;
+  measurementEnd: PaperPoint | null;
   showGrid: boolean;
   onFaceClick: (faceId: string, point: PaperPoint) => void;
   onVertexClick: (point: PaperPoint) => void;
@@ -87,6 +90,7 @@ function Scene({
   faces,
   color,
   selectedFaceId,
+  symmetryFaceIds,
   selectedVertex,
   activeTool,
   previewAngle,
@@ -94,6 +98,8 @@ function Scene({
   foldDirection,
   creases,
   creaseDraftStart,
+  measurementStart,
+  measurementEnd,
   showGrid,
   onFaceClick,
   onVertexClick,
@@ -101,13 +107,12 @@ function Scene({
   const vertices = useMemo(() => uniqueVertices(faces), [faces]);
   const renderedFaces = useMemo(() => {
     if (!selectedFaceId || previewAngle === 0) return faces;
-    return foldConnectedFacesAroundEdge(
+    const degrees = previewAngle * (foldDirection === "valley" ? 1 : -1);
+    return symmetryFaceIds.reduce(
+      (currentFaces, faceId) => foldConnectedFacesAroundEdge(currentFaces, faceId, hingeEdge, degrees).faces,
       faces,
-      selectedFaceId,
-      hingeEdge,
-      previewAngle * (foldDirection === "valley" ? 1 : -1),
-    ).faces;
-  }, [faces, foldDirection, hingeEdge, previewAngle, selectedFaceId]);
+    );
+  }, [faces, foldDirection, hingeEdge, previewAngle, selectedFaceId, symmetryFaceIds]);
 
   return (
     <>
@@ -122,7 +127,7 @@ function Scene({
             key={face.id}
             face={face}
             color={color}
-            selected={face.id === selectedFaceId}
+            selected={symmetryFaceIds.includes(face.id)}
             onClick={(point) => onFaceClick(face.id, point)}
           />
         ))}
@@ -144,6 +149,23 @@ function Scene({
             <sphereGeometry args={[0.07, 16, 16]} />
             <meshStandardMaterial color="#b21e2b" emissive="#b21e2b" emissiveIntensity={0.25} />
           </mesh>
+        )}
+
+        {measurementStart && (
+          <mesh position={measurementStart}>
+            <sphereGeometry args={[0.065, 16, 16]} />
+            <meshStandardMaterial color="#485788" emissive="#485788" emissiveIntensity={0.25} />
+          </mesh>
+        )}
+
+        {measurementStart && measurementEnd && (
+          <>
+            <Line points={[measurementStart, measurementEnd]} color="#485788" lineWidth={2.4} />
+            <mesh position={measurementEnd}>
+              <sphereGeometry args={[0.065, 16, 16]} />
+              <meshStandardMaterial color="#b21e2b" emissive="#b21e2b" emissiveIntensity={0.25} />
+            </mesh>
+          </>
         )}
 
         {activeTool === "vertex" &&

@@ -1172,7 +1172,6 @@ svg {
 }
 
 .advanced-tool-options .danger-tool {
-  grid-column: 1 / -1;
   color: #9f1e29;
   border-color: #dfb5b8;
 }
@@ -1397,6 +1396,76 @@ svg {
 
 .free-fold-help {
   margin-top: 10px;
+}
+
+.symmetry-options,
+.snap-options,
+.snap-step-options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.snap-step-options {
+  margin-top: 7px;
+}
+
+.symmetry-options button,
+.snap-options button,
+.snap-step-options button {
+  min-height: 34px;
+  padding: 6px 3px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: #625852;
+  font-size: 8px;
+  font-weight: 800;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.symmetry-options button:hover,
+.symmetry-options button.is-active,
+.snap-options button:hover,
+.snap-options button.is-active,
+.snap-step-options button:hover,
+.snap-step-options button.is-active {
+  color: #fff;
+  border-color: var(--indigo);
+  background: var(--indigo);
+}
+
+.measurement-readout {
+  display: grid;
+  gap: 7px;
+}
+
+.measurement-readout > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 3px 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  background: rgb(255 255 255 / 42%);
+}
+
+.measurement-readout span {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.measurement-readout strong {
+  color: var(--indigo);
+  font-size: 14px;
+}
+
+.measurement-readout small {
+  grid-column: 1 / -1;
+  color: #978c84;
+  font-size: 8px;
 }
 
 .free-fold-commit .editor-help {

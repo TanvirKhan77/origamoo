@@ -21,7 +21,7 @@ type SceneProps = {
   color?: string;
   progress?: number;
   freeFolds?: FreeFoldOperation[];
-  freePreviewFold?: FreeFoldOperation | null;
+  freePreviewFolds?: FreeFoldOperation[];
   freeCreaseDraftStart?: FreeCreasePoint | null;
   freeDrawing?: boolean;
   onFreePaperClick?: (point: FreeCreasePoint) => void;
@@ -394,27 +394,30 @@ function FoldSurface({
 function FreePaper({
   color,
   committedFolds,
-  previewFold,
+  previewFolds,
   creaseDraftStart,
   drawing,
   onPaperClick,
 }: {
   color: string;
   committedFolds: FreeFoldOperation[];
-  previewFold: FreeFoldOperation | null;
+  previewFolds: FreeFoldOperation[];
   creaseDraftStart: FreeCreasePoint | null;
   drawing: boolean;
   onPaperClick: (point: FreeCreasePoint) => void;
 }) {
   const pieces = useMemo(
-    () => buildFreeFoldModel(committedFolds, previewFold),
-    [committedFolds, previewFold],
+    () => buildFreeFoldModel(committedFolds, previewFolds),
+    [committedFolds, previewFolds],
   );
   const stationaryPieces = pieces.filter((piece) => !piece.previewMoving);
   const movingPieces = pieces.filter((piece) => piece.previewMoving);
-  const creaseLine = useMemo(
-    () => previewFold ? buildFreeCreaseLine(previewFold.crease, committedFolds) : [],
-    [committedFolds, previewFold],
+  const creaseLines = useMemo(
+    () => previewFolds.map((fold, index) => ({
+      fold,
+      points: buildFreeCreaseLine(fold.crease, [...committedFolds, ...previewFolds.slice(0, index)]),
+    })),
+    [committedFolds, previewFolds],
   );
   const draftPosition = useMemo(
     () => creaseDraftStart ? transformFreeFoldPoint(creaseDraftStart, committedFolds) : null,
@@ -429,16 +432,17 @@ function FreePaper({
       {movingPieces.length > 0 && (
         <FoldSurface pieces={movingPieces} color={color} edgeColor={edgeColor} onPaperClick={clickHandler} />
       )}
-      {previewFold && creaseLine.length >= 2 && (
+      {creaseLines.map(({ fold, points }) => points.length >= 2 && (
         <Line
-          points={creaseLine.map((point) => [point[0], point[1] + 0.018, point[2]])}
-          color={previewFold.direction === "valley" ? "#485788" : "#b21e2b"}
+          key={fold.id}
+          points={points.map((point) => [point[0], point[1] + 0.018, point[2]])}
+          color={fold.direction === "valley" ? "#485788" : "#b21e2b"}
           lineWidth={1.8}
           dashed
           dashSize={0.14}
           gapSize={0.1}
         />
-      )}
+      ))}
       {draftPosition && (
         <mesh position={[draftPosition[0], draftPosition[1] + 0.035, draftPosition[2]]}>
           <sphereGeometry args={[0.075, 18, 18]} />
@@ -543,7 +547,7 @@ function SceneContents({
   color,
   progress,
   freeFolds,
-  freePreviewFold,
+  freePreviewFolds,
   freeCreaseDraftStart,
   freeDrawing,
   onFreePaperClick,
@@ -563,7 +567,7 @@ function SceneContents({
           <FreePaper
             color={color}
             committedFolds={freeFolds}
-            previewFold={freePreviewFold}
+            previewFolds={freePreviewFolds}
             creaseDraftStart={freeCreaseDraftStart}
             drawing={freeDrawing}
             onPaperClick={onFreePaperClick}
@@ -596,14 +600,14 @@ export function OrigamiScene({
   color = "#f2eee5",
   progress = 1,
   freeFolds = [],
-  freePreviewFold = {
+  freePreviewFolds = [{
     id: "preview",
     crease: [[0, -2], [0, 2]],
     side: "A",
     angle: 54,
     direction: "valley",
     label: "Vertical middle",
-  },
+  }],
   freeCreaseDraftStart = null,
   freeDrawing = false,
   onFreePaperClick = () => {},
@@ -626,7 +630,7 @@ export function OrigamiScene({
           color={color}
           progress={Math.max(0, Math.min(1, progress))}
           freeFolds={freeFolds}
-          freePreviewFold={freePreviewFold}
+          freePreviewFolds={freePreviewFolds}
           freeCreaseDraftStart={freeCreaseDraftStart}
           freeDrawing={freeDrawing}
           onFreePaperClick={onFreePaperClick}

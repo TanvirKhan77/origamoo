@@ -2,6 +2,7 @@ export type FreeCreasePoint = [number, number];
 export type FreeCrease = [FreeCreasePoint, FreeCreasePoint];
 export type FreeFoldSide = "A" | "B";
 export type FreeFoldDirection = "valley" | "mountain";
+export type FreeSymmetryCount = 1 | 2 | 4 | 8;
 export type FreeFoldPoint3D = [number, number, number];
 export type FreeFoldOperation = {
   id: string;
@@ -68,6 +69,32 @@ export const FREE_FOLD_PRESETS: Record<
     crease: [[0, 2], [2, 0]],
   },
 };
+
+function rotateMaterialPoint(point: FreeCreasePoint, radians: number): FreeCreasePoint {
+  const cosine = Math.cos(radians);
+  const sine = Math.sin(radians);
+  const x = point[0] * cosine - point[1] * sine;
+  const z = point[0] * sine + point[1] * cosine;
+  return [Math.abs(x) < 0.0000001 ? 0 : x, Math.abs(z) < 0.0000001 ? 0 : z];
+}
+
+export function createSymmetricFoldOperations(
+  baseOperation: FreeFoldOperation,
+  count: FreeSymmetryCount,
+) {
+  return Array.from({ length: count }, (_, index): FreeFoldOperation => {
+    const radians = index * Math.PI * 2 / count;
+    return {
+      ...baseOperation,
+      id: count === 1 ? baseOperation.id : `${baseOperation.id}-symmetry-${index + 1}`,
+      crease: [
+        rotateMaterialPoint(baseOperation.crease[0], radians),
+        rotateMaterialPoint(baseOperation.crease[1], radians),
+      ],
+      label: count === 1 ? baseOperation.label : `${baseOperation.label} · ${count}-way ${index + 1}`,
+    };
+  });
+}
 
 const PAPER_MIN = -2;
 const PAPER_MAX = 2;
@@ -273,11 +300,9 @@ export function transformFreeFoldPoint(
 
 export function buildFreeFoldModel(
   committedOperations: FreeFoldOperation[],
-  previewOperation: FreeFoldOperation | null,
+  previewOperations: FreeFoldOperation[],
 ): FreeFoldRenderedPiece[] {
-  const operations = previewOperation
-    ? [...committedOperations, previewOperation]
-    : committedOperations;
+  const operations = [...committedOperations, ...previewOperations];
   const pieces = splitMaterialPieces(operations);
   const hinges = buildFoldHinges(operations);
 
@@ -289,7 +314,7 @@ export function buildFreeFoldModel(
     return {
       materialPoints,
       points: materialPoints.map((point) => applyFoldTransforms(point, operations, hinges)),
-      previewMoving: previewOperation ? pointIsOnMovingSide(center, previewOperation) : false,
+      previewMoving: previewOperations.some((operation) => pointIsOnMovingSide(center, operation)),
     };
   });
 }

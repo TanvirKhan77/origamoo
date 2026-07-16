@@ -14,6 +14,7 @@ import {
   PencilRuler,
   Redo2,
   RotateCw,
+  Ruler,
   Trash2,
   Undo2,
 } from "lucide-react";
@@ -23,23 +24,31 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { craneSteps } from "@/data/lessons";
 import {
   FREE_FOLD_PRESETS,
+  createSymmetricFoldOperations,
   type FreeCrease,
   type FreeCreasePoint,
   type FreeFoldOperation,
   type FreeFoldPlacement,
   type FreeFoldSide,
+  type FreeSymmetryCount,
 } from "@/lib/freeFold";
 import {
   type CreaseGuide,
+  type MeshSnapMode,
   type PaperFace,
   type PaperPoint,
   cloneFaces,
+  closestFaceIdToPoint,
   createInitialPaper,
   faceCentroid,
   foldConnectedFacesAroundEdge,
   foldFacesAcrossCrease,
   moveSharedVertex,
+  snapPointToMesh,
+  splitFacesAtPoint,
   subdivideFaceAt,
+  symmetricFaceIds,
+  symmetricPaperPoints,
   uniqueVertices,
 } from "@/lib/paperMesh";
 
@@ -68,7 +77,8 @@ const toolHelp: Record<AdvancedTool, string> = {
   subdivide: "Click anywhere inside a face to insert a vertex at that exact point and split the face into three smaller facets.",
   crease: "Click two surface points to draw a custom crease, then choose which side should fold around it.",
   vertex: "Select any vertex handle and nudge it along X, Y, or Z for precise shaping and small corrections.",
-  delete: "Click any triangular face to remove that part of the sheet. Undo restores deleted paper.",
+  measure: "Place two snapped points to measure true 3D distance, paper-plane angle, and vertical rise angle.",
+  delete: "Cut a face away. Symmetry mode repeats the same cut evenly around the paper center.",
 };
 
 export default function StudioPage() {
@@ -76,6 +86,7 @@ export default function StudioPage() {
   const [freePlacement, setFreePlacement] = useState<FreeFoldPlacement>("center-vertical");
   const [freeCrease, setFreeCrease] = useState<FreeCrease | null>(FREE_FOLD_PRESETS["center-vertical"].crease);
   const [freeFoldSide, setFreeFoldSide] = useState<FreeFoldSide>("A");
+  const [symmetryCount, setSymmetryCount] = useState<FreeSymmetryCount>(1);
   const [freeCreaseDraftStart, setFreeCreaseDraftStart] = useState<FreeCreasePoint | null>(null);
   const [freeDrawing, setFreeDrawing] = useState(false);
   const [freeNotice, setFreeNotice] = useState("Choose a fold location or draw a crease anywhere on the paper.");
@@ -100,6 +111,10 @@ export default function StudioPage() {
   const [hingeEdge, setHingeEdge] = useState(0);
   const [meshAngle, setMeshAngle] = useState(0);
   const [foldSide, setFoldSide] = useState<"A" | "B">("A");
+  const [snapMode, setSnapMode] = useState<MeshSnapMode>("grid");
+  const [snapStep, setSnapStep] = useState(0.25);
+  const [measurementStart, setMeasurementStart] = useState<PaperPoint | null>(null);
+  const [measurementEnd, setMeasurementEnd] = useState<PaperPoint | null>(null);
   const [undoStack, setUndoStack] = useState<PaperFace[][]>([]);
   const [redoStack, setRedoStack] = useState<PaperFace[][]>([]);
   const [editorNotice, setEditorNotice] = useState("Click anywhere on the paper to add your first local subdivision.");
@@ -111,15 +126,34 @@ export default function StudioPage() {
   const selectedFace = faces.find((face) => face.id === selectedFaceId) ?? null;
   const latestCrease = creases.at(-1) ?? null;
   const vertexCount = uniqueVertices(faces).length;
+  const selectedSymmetryFaceIds = useMemo(
+    () => selectedFaceId ? symmetricFaceIds(faces, selectedFaceId, symmetryCount) : [],
+    [faces, selectedFaceId, symmetryCount],
+  );
   const freeFoldLabel = freePlacement === "custom" ? "Custom crease" : FREE_FOLD_PRESETS[freePlacement].label;
-  const freePreviewFold = useMemo<FreeFoldOperation | null>(() => freeCrease ? {
-    id: "free-fold-preview",
-    crease: freeCrease,
-    side: freeFoldSide,
-    angle,
-    direction,
-    label: freeFoldLabel,
-  } : null, [angle, direction, freeCrease, freeFoldLabel, freeFoldSide]);
+  const freePreviewFolds = useMemo<FreeFoldOperation[]>(() => freeCrease
+    ? createSymmetricFoldOperations({
+        id: "free-fold-preview",
+        crease: freeCrease,
+        side: freeFoldSide,
+        angle,
+        direction,
+        label: freeFoldLabel,
+      }, symmetryCount)
+    : [], [angle, direction, freeCrease, freeFoldLabel, freeFoldSide, symmetryCount]);
+  const measurementStats = useMemo(() => {
+    if (!measurementStart || !measurementEnd) return null;
+    const deltaX = measurementEnd[0] - measurementStart[0];
+    const deltaY = measurementEnd[1] - measurementStart[1];
+    const deltaZ = measurementEnd[2] - measurementStart[2];
+    const planarDistance = Math.hypot(deltaX, deltaZ);
+    const rawPlanarAngle = Math.atan2(deltaZ, deltaX) * 180 / Math.PI;
+    return {
+      length: Math.hypot(deltaX, deltaY, deltaZ),
+      planarAngle: (rawPlanarAngle + 360) % 180,
+      riseAngle: Math.abs(Math.atan2(deltaY, planarDistance) * 180 / Math.PI),
+    };
+  }, [measurementEnd, measurementStart]);
 
   const chooseFreeFoldPlacement = (placement: Exclude<FreeFoldPlacement, "custom">) => {
     setFreePlacement(placement);
@@ -164,7 +198,7 @@ export default function StudioPage() {
   };
 
   const applyFreeFold = () => {
-    if (freeDrawing || !freePreviewFold) {
+    if (freeDrawing || freePreviewFolds.length === 0) {
       setFreeNotice("Finish placing the crease before applying this fold.");
       return;
     }
@@ -172,19 +206,19 @@ export default function StudioPage() {
       setFreeNotice("Choose a non-zero angle before adding this fold to the model.");
       return;
     }
-    if (freeFolds.length >= MAX_FREE_FOLDS) {
+    if (freeFolds.length + freePreviewFolds.length > MAX_FREE_FOLDS) {
       setFreeNotice(`This workspace supports up to ${MAX_FREE_FOLDS} committed folds for responsive editing.`);
       return;
     }
 
-    const operation: FreeFoldOperation = {
-      ...freePreviewFold,
+    const operations = freePreviewFolds.map((fold) => ({
+      ...fold,
       id: `free-fold-${freeFoldId.current++}`,
-    };
-    setFreeFolds((folds) => [...folds, operation]);
+    }));
+    setFreeFolds((folds) => [...folds, ...operations]);
     setFreeFoldRedoStack([]);
     setAngle(0);
-    setFreeNotice(`Fold ${freeFolds.length + 1} committed. Choose another location or draw the next crease on the folded paper.`);
+    setFreeNotice(`${operations.length}-way fold committed. Choose another location or draw the next crease on the folded paper.`);
   };
 
   const undoFreeFold = () => {
@@ -229,6 +263,8 @@ export default function StudioPage() {
     setSelectedFaceId(null);
     setSelectedVertex(null);
     setMeshAngle(0);
+    setMeasurementStart(null);
+    setMeasurementEnd(null);
     setEditorNotice("Undid the previous mesh edit.");
   };
 
@@ -241,6 +277,8 @@ export default function StudioPage() {
     setSelectedFaceId(null);
     setSelectedVertex(null);
     setMeshAngle(0);
+    setMeasurementStart(null);
+    setMeasurementEnd(null);
     setEditorNotice("Restored the next mesh edit.");
   };
 
@@ -249,34 +287,52 @@ export default function StudioPage() {
       setEditorNotice("This prototype caps the mesh at 180 faces to keep the 3D editor responsive.");
       return;
     }
-    const pieces = subdivideFaceAt(
-      source,
-      point,
-      [`face-${faceId.current++}`, `face-${faceId.current++}`, `face-${faceId.current++}`],
-    );
-    if (!pieces) {
+    const targets = symmetricPaperPoints(point, symmetryCount);
+    const visitedPoints = new Set<string>();
+    let nextFaces = faces;
+    const createdFaceIds: string[] = [];
+    let splitFaceCount = 0;
+
+    targets.forEach((target, index) => {
+      const key = target.map((value) => value.toFixed(4)).join(":");
+      if (visitedPoints.has(key) || nextFaces.length >= 180) return;
+      visitedPoints.add(key);
+      const targetFaceId = index === 0 && nextFaces.some((face) => face.id === source.id)
+        ? source.id
+        : closestFaceIdToPoint(nextFaces, target);
+      if (!targetFaceId) return;
+      const result = splitFacesAtPoint(nextFaces, targetFaceId, target, () => `face-${faceId.current++}`);
+      if (!result || result.faces.length > 180) return;
+      nextFaces = result.faces;
+      createdFaceIds.push(...result.createdFaceIds);
+      splitFaceCount += result.splitFaceCount;
+    });
+
+    if (createdFaceIds.length === 0) {
       setEditorNotice("Choose a point farther from an existing edge or vertex to create a useful subdivision.");
       return;
     }
     commitFaces(
-      faces.flatMap((face) => (face.id === source.id ? pieces : [face])),
-      `Inserted a vertex and created 3 faces at (${point[0].toFixed(2)}, ${point[2].toFixed(2)}).`,
+      nextFaces,
+      `Split ${splitFaceCount} ${splitFaceCount === 1 ? "face" : "symmetric faces"} with ${snapMode} snapping at ${snapStep.toFixed(2)} units.`,
     );
-    setSelectedFaceId(pieces[0].id);
+    setSelectedFaceId(createdFaceIds[0]);
   };
 
   const handleAdvancedFaceClick = (clickedFaceId: string, point: PaperPoint) => {
     const source = faces.find((face) => face.id === clickedFaceId);
     if (!source) return;
+    const snappedPoint = snapPointToMesh(point, faces, snapMode, snapStep);
 
     if (advancedTool === "subdivide") {
-      subdivideAtPoint(source, point);
+      subdivideAtPoint(source, snappedPoint);
       return;
     }
     if (advancedTool === "delete") {
+      const targetIds = new Set(symmetricFaceIds(faces, clickedFaceId, symmetryCount));
       commitFaces(
-        faces.filter((face) => face.id !== clickedFaceId),
-        `Removed ${clickedFaceId}. Use Undo if you want to restore that section of paper.`,
+        faces.filter((face) => !targetIds.has(face.id)),
+        `Cut ${targetIds.size} ${targetIds.size === 1 ? "face" : "symmetric faces"}. Undo restores the removed paper.`,
       );
       setSelectedFaceId(null);
       setSelectedVertex(null);
@@ -284,14 +340,14 @@ export default function StudioPage() {
     }
     if (advancedTool === "crease") {
       if (!creaseDraftStart) {
-        setCreaseDraftStart(point);
+        setCreaseDraftStart(snappedPoint);
         setEditorNotice("Crease start placed. Click a second point anywhere on the paper.");
         return;
       }
       const length = Math.hypot(
-        point[0] - creaseDraftStart[0],
-        point[1] - creaseDraftStart[1],
-        point[2] - creaseDraftStart[2],
+        snappedPoint[0] - creaseDraftStart[0],
+        snappedPoint[1] - creaseDraftStart[1],
+        snappedPoint[2] - creaseDraftStart[2],
       );
       if (length < 0.2) {
         setEditorNotice("The second crease point needs to be farther from the first.");
@@ -299,19 +355,30 @@ export default function StudioPage() {
       }
       setCreases((items) => [
         ...items,
-        { id: `crease-${creaseId.current++}`, start: creaseDraftStart, end: point },
+        { id: `crease-${creaseId.current++}`, start: creaseDraftStart, end: snappedPoint },
       ]);
       setCreaseDraftStart(null);
       setEditorNotice("Custom crease created. Set its angle and side, then apply the region fold.");
       return;
     }
+    if (advancedTool === "measure") {
+      if (!measurementStart || measurementEnd) {
+        setMeasurementStart(snappedPoint);
+        setMeasurementEnd(null);
+        setEditorNotice("Ruler start placed. Click a second snapped point to measure distance and angles.");
+      } else {
+        setMeasurementEnd(snappedPoint);
+        setEditorNotice("Measurement complete. Distance and angle results are shown in the properties panel.");
+      }
+      return;
+    }
     if (advancedTool === "vertex") {
       const nearest = source.vertices.reduce((best, candidate) => {
-        const bestDistance = Math.hypot(best[0] - point[0], best[1] - point[1], best[2] - point[2]);
+        const bestDistance = Math.hypot(best[0] - snappedPoint[0], best[1] - snappedPoint[1], best[2] - snappedPoint[2]);
         const candidateDistance = Math.hypot(
-          candidate[0] - point[0],
-          candidate[1] - point[1],
-          candidate[2] - point[2],
+          candidate[0] - snappedPoint[0],
+          candidate[1] - snappedPoint[1],
+          candidate[2] - snappedPoint[2],
         );
         return candidateDistance < bestDistance ? candidate : best;
       });
@@ -330,14 +397,20 @@ export default function StudioPage() {
       return;
     }
     const degrees = meshAngle * (direction === "valley" ? 1 : -1);
-    const result = foldConnectedFacesAroundEdge(faces, selectedFace.id, hingeEdge, degrees);
-    if (result.foldedFaceIds.length === 0) {
+    const targetFaceIds = symmetricFaceIds(faces, selectedFace.id, symmetryCount);
+    const foldedFaceIds = new Set<string>();
+    const nextFaces = targetFaceIds.reduce((currentFaces, targetFaceId) => {
+      const result = foldConnectedFacesAroundEdge(currentFaces, targetFaceId, hingeEdge, degrees);
+      result.foldedFaceIds.forEach((faceId) => foldedFaceIds.add(faceId));
+      return result.faces;
+    }, faces);
+    if (foldedFaceIds.size === 0) {
       setEditorNotice("This hinge is too small or flat to produce a connected fold. Choose another edge.");
       return;
     }
     commitFaces(
-      result.faces,
-      `Folded ${result.foldedFaceIds.length} connected ${result.foldedFaceIds.length === 1 ? "face" : "faces"} ${meshAngle}° around edge ${String.fromCharCode(65 + hingeEdge)}.`,
+      nextFaces,
+      `Applied ${targetFaceIds.length}-way symmetry fold across ${foldedFaceIds.size} connected ${foldedFaceIds.size === 1 ? "face" : "faces"} at ${meshAngle}° with the same ratio.`,
     );
     setMeshAngle(0);
   };
@@ -347,9 +420,10 @@ export default function StudioPage() {
       setEditorNotice("Select a face before removing it.");
       return;
     }
+    const targetIds = new Set(symmetricFaceIds(faces, selectedFace.id, symmetryCount));
     commitFaces(
-      faces.filter((face) => face.id !== selectedFace.id),
-      `Removed ${selectedFace.id}. The surrounding facets remain independently editable.`,
+      faces.filter((face) => !targetIds.has(face.id)),
+      `Cut ${targetIds.size} ${targetIds.size === 1 ? "face" : "symmetric faces"}. The surrounding facets remain editable.`,
     );
     setSelectedFaceId(null);
     setSelectedVertex(null);
@@ -362,9 +436,19 @@ export default function StudioPage() {
       return;
     }
     const degrees = meshAngle * (direction === "valley" ? 1 : -1);
+    const starts = symmetricPaperPoints(latestCrease.start, symmetryCount);
+    const ends = symmetricPaperPoints(latestCrease.end, symmetryCount);
+    const symmetricCreases = starts.map((start, index): CreaseGuide => ({
+      id: `${latestCrease.id}-symmetry-${index + 1}`,
+      start,
+      end: ends[index],
+    }));
     commitFaces(
-      foldFacesAcrossCrease(faces, latestCrease, degrees, foldSide),
-      `Folded side ${foldSide} by ${meshAngle}° around the custom crease.`,
+      symmetricCreases.reduce(
+        (currentFaces, crease) => foldFacesAcrossCrease(currentFaces, crease, degrees, foldSide),
+        faces,
+      ),
+      `Applied ${symmetryCount}-way crease fold on side ${foldSide} at the same ${meshAngle}° ratio.`,
     );
     setMeshAngle(0);
   };
@@ -381,7 +465,10 @@ export default function StudioPage() {
       setEditorNotice("Select a face first, then use this action to divide its center.");
       return;
     }
-    subdivideAtPoint(selectedFace, faceCentroid(selectedFace));
+    subdivideAtPoint(
+      selectedFace,
+      snapPointToMesh(faceCentroid(selectedFace), faces, snapMode, snapStep),
+    );
   };
 
   const subdivideAll = () => {
@@ -411,6 +498,11 @@ export default function StudioPage() {
       setSelectedVertex(null);
       setMeshAngle(0);
       setAdvancedTool("subdivide");
+      setSnapMode("grid");
+      setSnapStep(0.25);
+      setSymmetryCount(1);
+      setMeasurementStart(null);
+      setMeasurementEnd(null);
       setEditorNotice("Mesh reset. Click anywhere on the paper to add a local subdivision.");
       faceId.current = 3;
       creaseId.current = 1;
@@ -419,6 +511,7 @@ export default function StudioPage() {
     setFreePlacement("center-vertical");
     setFreeCrease(FREE_FOLD_PRESETS["center-vertical"].crease);
     setFreeFoldSide("A");
+    setSymmetryCount(1);
     setFreeCreaseDraftStart(null);
     setFreeDrawing(false);
     setFreeNotice("Choose a fold location or draw a crease anywhere on the paper.");
@@ -435,15 +528,20 @@ export default function StudioPage() {
   const downloadFold = () => {
     const project = {
       app: "Origamoo",
-      version: 4,
+      version: 5,
       mode,
       paper: { color, texture },
       freeFold: {
         operations: freeFolds,
-        preview: { placement: freePlacement, crease: freeCrease, side: freeFoldSide, angle, direction },
+        preview: { placement: freePlacement, crease: freeCrease, side: freeFoldSide, symmetry: symmetryCount, angle, direction },
       },
       guidedFold: { shape, step: guideStep + 1 },
-      precisionMesh: { faces, creases, selectedTool: advancedTool },
+      precisionMesh: {
+        faces,
+        creases,
+        selectedTool: advancedTool,
+        aids: { symmetry: symmetryCount, snapMode, snapStep, measurementStart, measurementEnd },
+      },
     };
     const blob = new Blob([JSON.stringify(project, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -463,7 +561,8 @@ export default function StudioPage() {
         { tool: "subdivide", label: "Split", icon: <Network size={18} /> },
         { tool: "crease", label: "Crease", icon: <PencilRuler size={18} /> },
         { tool: "vertex", label: "Vertex", icon: <Move3D size={18} /> },
-        { tool: "delete", label: "Remove", icon: <Trash2 size={18} /> },
+        { tool: "measure", label: "Measure", icon: <Ruler size={18} /> },
+        { tool: "delete", label: "Cut", icon: <Trash2 size={18} /> },
       ];
       return (
         <>
@@ -556,6 +655,7 @@ export default function StudioPage() {
               faces={faces}
               color={color}
               selectedFaceId={selectedFaceId}
+              symmetryFaceIds={selectedSymmetryFaceIds}
               selectedVertex={selectedVertex}
               activeTool={advancedTool}
               previewAngle={advancedTool === "select" ? meshAngle : 0}
@@ -563,6 +663,8 @@ export default function StudioPage() {
               foldDirection={direction}
               creases={creases}
               creaseDraftStart={creaseDraftStart}
+              measurementStart={measurementStart}
+              measurementEnd={measurementEnd}
               showGrid={showGrid}
               onFaceClick={handleAdvancedFaceClick}
               onVertexClick={(point) => {
@@ -576,7 +678,7 @@ export default function StudioPage() {
               color={color}
               progress={mode === "guided" && shape === "crane" ? guideStep / (craneSteps.length - 1) : 1}
               freeFolds={freeFolds}
-              freePreviewFold={freePreviewFold}
+              freePreviewFolds={freePreviewFolds}
               freeCreaseDraftStart={freeCreaseDraftStart}
               freeDrawing={mode === "free" && freeDrawing}
               onFreePaperClick={handleFreePaperClick}
@@ -626,9 +728,35 @@ export default function StudioPage() {
                   <button className={advancedTool === "subdivide" ? "is-active" : ""} type="button" onClick={() => setTool("subdivide")}><Network size={14} /> Split</button>
                   <button className={advancedTool === "crease" ? "is-active" : ""} type="button" onClick={() => setTool("crease")}><PencilRuler size={14} /> Crease</button>
                   <button className={advancedTool === "vertex" ? "is-active" : ""} type="button" onClick={() => setTool("vertex")}><Move3D size={14} /> Vertex</button>
-                  <button className={advancedTool === "delete" ? "is-active danger-tool" : "danger-tool"} type="button" onClick={() => setTool("delete")}><Trash2 size={14} /> Remove</button>
+                  <button className={advancedTool === "measure" ? "is-active" : ""} type="button" onClick={() => setTool("measure")}><Ruler size={14} /> Measure</button>
+                  <button className={advancedTool === "delete" ? "is-active danger-tool" : "danger-tool"} type="button" onClick={() => setTool("delete")}><Trash2 size={14} /> Cut</button>
                 </div>
                 <p className="editor-help">{toolHelp[advancedTool]}</p>
+              </section>
+              <section className="panel-section">
+                <div className="panel-label"><span>Operation symmetry</span><strong>{symmetryCount}×</strong></div>
+                <div className="symmetry-options">
+                  {([1, 2, 4, 8] as FreeSymmetryCount[]).map((count) => (
+                    <button className={symmetryCount === count ? "is-active" : ""} key={count} type="button" onClick={() => setSymmetryCount(count)}>
+                      {count === 1 ? "Single" : `${count}-way`}
+                    </button>
+                  ))}
+                </div>
+                <p className="editor-help free-fold-help">Repeats Split, Cut, and Fold operations around the sheet center using the same ratio.</p>
+              </section>
+              <section className="panel-section">
+                <div className="panel-label"><span>Snapping</span><strong>{snapMode}</strong></div>
+                <div className="snap-options">
+                  {(["off", "grid", "vertex", "edge"] as MeshSnapMode[]).map((modeOption) => (
+                    <button className={snapMode === modeOption ? "is-active" : ""} key={modeOption} type="button" onClick={() => setSnapMode(modeOption)}>{modeOption}</button>
+                  ))}
+                </div>
+                <div className="snap-step-options" aria-label="Snap spacing">
+                  {[0.1, 0.25, 0.5, 1].map((step) => (
+                    <button className={snapStep === step ? "is-active" : ""} key={step} type="button" onClick={() => setSnapStep(step)}>{step}</button>
+                  ))}
+                </div>
+                <p className="editor-help free-fold-help">Spacing is measured in paper units. Vertex and edge snaps engage within the selected tolerance.</p>
               </section>
 
               {advancedTool === "select" && (
@@ -644,8 +772,8 @@ export default function StudioPage() {
                   <FoldAngleControl angle={meshAngle} setAngle={setMeshAngle} />
                   <FoldDirection direction={direction} setDirection={setDirection} />
                   <section className="panel-section compact-action">
-                    <button className="button-primary" type="button" onClick={applyFaceFold}>Apply connected fold</button>
-                    <button className="danger-action" type="button" onClick={deleteSelectedFace}><Trash2 size={14} /> Remove selected face</button>
+                    <button className="button-primary" type="button" onClick={applyFaceFold}>Apply {symmetryCount}× connected fold</button>
+                    <button className="danger-action" type="button" onClick={deleteSelectedFace}><Trash2 size={14} /> Symmetry cut selected</button>
                   </section>
                 </>
               )}
@@ -657,7 +785,7 @@ export default function StudioPage() {
                     <button type="button" onClick={subdivideSelectedCenter}>Split selected center</button>
                     <button type="button" onClick={subdivideAll}>Subdivide entire sheet</button>
                   </div>
-                  <p className="editor-help">For an exact location, click directly inside any face on the 3D sheet.</p>
+                  <p className="editor-help">Click inside a face or directly on a snapped edge. Shared-edge splits update both neighboring faces.</p>
                 </section>
               )}
 
@@ -706,12 +834,30 @@ export default function StudioPage() {
                 </section>
               )}
 
+              {advancedTool === "measure" && (
+                <section className="panel-section measurement-panel">
+                  <div className="panel-label"><span>Ruler &amp; angle</span><strong>{measurementStats ? "Measured" : measurementStart ? "Choose end" : "Ready"}</strong></div>
+                  {measurementStats ? (
+                    <div className="measurement-readout">
+                      <div><span>Distance</span><strong>{measurementStats.length.toFixed(3)}</strong><small>units</small></div>
+                      <div><span>Paper angle</span><strong>{measurementStats.planarAngle.toFixed(1)}°</strong><small>0–180°</small></div>
+                      <div><span>Rise angle</span><strong>{measurementStats.riseAngle.toFixed(1)}°</strong><small>3D slope</small></div>
+                    </div>
+                  ) : (
+                    <p className="editor-help">Click two points on the mesh. The current {snapMode} snap mode is applied to both ruler endpoints.</p>
+                  )}
+                  {(measurementStart || measurementEnd) && (
+                    <button className="text-action" type="button" onClick={() => { setMeasurementStart(null); setMeasurementEnd(null); }}>Clear measurement</button>
+                  )}
+                </section>
+              )}
+
               {advancedTool === "delete" && (
                 <section className="panel-section delete-help">
                   <Trash2 size={20} />
                   <div>
-                    <div className="panel-label"><span>Remove paper</span><strong>Undoable</strong></div>
-                    <p className="editor-help">Click any face in the 3D sheet to cut that facet away. You can remove several neighboring facets to create openings and silhouettes.</p>
+                    <div className="panel-label"><span>Symmetry cut</span><strong>{symmetryCount}×</strong></div>
+                    <p className="editor-help">Click one face to cut its 1/2/4/8-way symmetric matches at once. Split symmetrically first for precise repeated openings.</p>
                   </div>
                 </section>
               )}
@@ -740,6 +886,17 @@ export default function StudioPage() {
                 <p className="editor-help free-fold-help">{freeDrawing ? "Orbiting is paused while you place two crease points." : "Corner presets fold the small flap. Choose side B to fold the rest of the sheet instead."}</p>
               </section>
               <section className="panel-section">
+                <div className="panel-label"><span>Symmetry repeat</span><strong>{symmetryCount}×</strong></div>
+                <div className="symmetry-options">
+                  {([1, 2, 4, 8] as FreeSymmetryCount[]).map((count) => (
+                    <button className={symmetryCount === count ? "is-active" : ""} key={count} type="button" onClick={() => setSymmetryCount(count)}>
+                      {count === 1 ? "Single" : `${count}-way`}
+                    </button>
+                  ))}
+                </div>
+                <p className="editor-help free-fold-help">Repeats the same crease, side, angle, and fold ratio evenly around the paper center.</p>
+              </section>
+              <section className="panel-section">
                 <div className="panel-label"><span>Fold region</span><strong>Side {freeFoldSide}</strong></div>
                 <div className="fold-direction">
                   <button className={freeFoldSide === "A" ? "is-active" : ""} type="button" onClick={() => setFreeFoldSide("A")}>Fold side A</button>
@@ -752,10 +909,10 @@ export default function StudioPage() {
                 <button
                   className="button-primary"
                   type="button"
-                  disabled={freeDrawing || !freeCrease || angle === 0 || freeFolds.length >= MAX_FREE_FOLDS}
+                  disabled={freeDrawing || !freeCrease || angle === 0 || freeFolds.length + freePreviewFolds.length > MAX_FREE_FOLDS}
                   onClick={applyFreeFold}
                 >
-                  Apply fold &amp; add another
+                  Apply {symmetryCount === 1 ? "fold" : `${symmetryCount} symmetric folds`} &amp; add another
                 </button>
                 <p className="editor-help">Applying keeps this fold in the model. Then choose a new preset or draw the next crease on the folded paper.</p>
               </section>
