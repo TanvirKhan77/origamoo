@@ -26,6 +26,7 @@ type SceneProps = {
   freeCreaseDraftStart?: FreeCreasePoint | null;
   freeDrawing?: boolean;
   onFreePaperClick?: (point: FreeCreasePoint) => void;
+  paperScale?: [number, number];
   showGrid?: boolean;
   autoRotate?: boolean;
   controls?: boolean;
@@ -42,10 +43,12 @@ function PaperTriangle({
   points,
   color,
   edge = "#5d514a",
+  focused = false,
 }: {
   points: [number, number, number][];
   color: string;
   edge?: string;
+  focused?: boolean;
 }) {
   const geometry = useMemo(() => {
     const next = new THREE.BufferGeometry();
@@ -56,10 +59,17 @@ function PaperTriangle({
 
   return (
     <mesh geometry={geometry} castShadow receiveShadow>
-      <meshStandardMaterial color={color} roughness={0.83} metalness={0} side={THREE.DoubleSide} />
+      <meshStandardMaterial
+        color={focused ? "#d99a95" : color}
+        emissive={focused ? "#b21e2b" : "#000000"}
+        emissiveIntensity={focused ? 0.2 : 0}
+        roughness={0.83}
+        metalness={0}
+        side={THREE.DoubleSide}
+      />
       <lineSegments>
         <edgesGeometry args={[geometry]} />
-        <lineBasicMaterial color={edge} transparent opacity={0.34} />
+        <lineBasicMaterial color={focused ? "#8d111d" : edge} transparent opacity={focused ? 1 : 0.34} />
       </lineSegments>
     </mesh>
   );
@@ -340,11 +350,13 @@ function FoldSurface({
   pieces,
   color,
   edgeColor,
+  focused = false,
   onPaperClick,
 }: {
   pieces: FreeFoldRenderedPiece[];
   color: string;
   edgeColor: string;
+  focused?: boolean;
   onPaperClick?: (point: FreeCreasePoint) => void;
 }) {
   const geometry = useMemo(() => {
@@ -388,8 +400,16 @@ function FoldSurface({
         ]);
       } : undefined}
     >
-      <meshStandardMaterial color={color} roughness={0.9} side={THREE.DoubleSide} />
-      <Edges color={edgeColor} transparent opacity={0.34} />
+      <meshStandardMaterial
+        color={focused ? "#d99a95" : color}
+        emissive={focused ? "#b21e2b" : "#000000"}
+        emissiveIntensity={focused ? 0.22 : 0}
+        roughness={0.9}
+        side={THREE.DoubleSide}
+        transparent={!focused}
+        opacity={focused ? 1 : 0.78}
+      />
+      <Edges color={focused ? "#8d111d" : edgeColor} transparent opacity={focused ? 1 : 0.24} />
     </mesh>
   );
 }
@@ -472,9 +492,9 @@ function FreePaper({
 
   return (
     <group>
-      <FoldSurface pieces={stationaryPieces} color={shade(color, 0.02)} edgeColor={edgeColor} onPaperClick={clickHandler} />
+      <FoldSurface pieces={stationaryPieces} color={shade(color, -0.04)} edgeColor={edgeColor} onPaperClick={clickHandler} />
       {movingPieces.length > 0 && (
-        <FoldSurface pieces={movingPieces} color={color} edgeColor={edgeColor} onPaperClick={clickHandler} />
+        <FoldSurface pieces={movingPieces} color={color} edgeColor={edgeColor} focused onPaperClick={clickHandler} />
       )}
       {closedCreaseLines.map(({ fold, points }) => points.length >= 2 && (
         <ClosedFoldCreaseShadow key={`${fold.id}-closed-shadow`} points={points} />
@@ -516,20 +536,27 @@ function FreePaper({
 function GuidedCrane({ color, progress }: { color: string; progress: number }) {
   if (progress < 0.17) {
     return (
-      <mesh rotation={[-Math.PI / 2, 0, Math.PI / 4]} receiveShadow castShadow>
-        <planeGeometry args={[3.35, 3.35]} />
-        <meshStandardMaterial color={color} roughness={0.9} side={THREE.DoubleSide} />
-        <Edges color="#61534c" transparent opacity={0.3} />
-      </mesh>
+      <group>
+        <mesh rotation={[-Math.PI / 2, 0, Math.PI / 4]} receiveShadow castShadow>
+          <planeGeometry args={[3.35, 3.35]} />
+          <meshStandardMaterial color={shade(color, -0.04)} roughness={0.9} side={THREE.DoubleSide} />
+          <Edges color="#61534c" transparent opacity={0.2} />
+        </mesh>
+        <PaperTriangle
+          color={color}
+          focused
+          points={[[-1.67, 0.025, -1.67], [1.67, 0.025, -1.67], [1.67, 0.025, 1.67]]}
+        />
+      </group>
     );
   }
   if (progress < 0.34) {
-    return <PaperTriangle color={color} points={[[-2, 0, -1.2], [2, 0, -1.2], [0, 0.08, 1.6]]} />;
+    return <PaperTriangle color={color} focused points={[[-2, 0, -1.2], [2, 0, -1.2], [0, 0.08, 1.6]]} />;
   }
   if (progress < 0.51) {
     return (
       <group>
-        <PaperTriangle color={color} points={[[0, 0.08, -2], [-1.6, 0, 0], [0, 0.08, 2]]} />
+        <PaperTriangle color={color} focused points={[[0, 0.08, -2], [-1.6, 0, 0], [0, 0.08, 2]]} />
         <PaperTriangle color={shade(color, -0.04)} points={[[0, 0.08, -2], [1.6, 0, 0], [0, 0.08, 2]]} />
       </group>
     );
@@ -538,8 +565,8 @@ function GuidedCrane({ color, progress }: { color: string; progress: number }) {
     return (
       <mesh scale={[1.45, 0.35, 1.45]} rotation={[0, Math.PI / 4, 0]} castShadow>
         <octahedronGeometry args={[1.2, 0]} />
-        <meshStandardMaterial color={color} roughness={0.9} flatShading />
-        <Edges color="#61534c" transparent opacity={0.3} />
+        <meshStandardMaterial color="#d99a95" emissive="#b21e2b" emissiveIntensity={0.16} roughness={0.9} flatShading />
+        <Edges color="#8d111d" transparent opacity={0.82} />
       </mesh>
     );
   }
@@ -611,6 +638,7 @@ function SceneContents({
   freeCreaseDraftStart,
   freeDrawing,
   onFreePaperClick,
+  paperScale,
   showGrid,
   autoRotate,
   controls,
@@ -623,18 +651,20 @@ function SceneContents({
       <directionalLight position={[-4, 2, -4]} intensity={0.7} color="#cdd7f1" />
 
       <ModelTurntable autoRotate={autoRotate && !freeDrawing}>
-        {shape === "paper" ? (
-          <FreePaper
-            color={color}
-            committedFolds={freeFolds}
-            previewFolds={freePreviewFolds}
-            creaseDraftStart={freeCreaseDraftStart}
-            drawing={freeDrawing}
-            onPaperClick={onFreePaperClick}
-          />
-        ) : (
-          <ShapeModel shape={shape} color={color} progress={progress} />
-        )}
+        <group scale={[paperScale[0], 1, paperScale[1]]}>
+          {shape === "paper" ? (
+            <FreePaper
+              color={color}
+              committedFolds={freeFolds}
+              previewFolds={freePreviewFolds}
+              creaseDraftStart={freeCreaseDraftStart}
+              drawing={freeDrawing}
+              onPaperClick={onFreePaperClick}
+            />
+          ) : (
+            <ShapeModel shape={shape} color={color} progress={progress} />
+          )}
+        </group>
       </ModelTurntable>
 
       {showGrid && <gridHelper args={[12, 12, "#c1b4a6", "#ddd5c9"]} position={[0, -1.55, 0]} />}
@@ -671,6 +701,7 @@ export function OrigamiScene({
   freeCreaseDraftStart = null,
   freeDrawing = false,
   onFreePaperClick = () => {},
+  paperScale = [1, 1],
   showGrid = true,
   autoRotate = false,
   controls = true,
@@ -694,6 +725,7 @@ export function OrigamiScene({
           freeCreaseDraftStart={freeCreaseDraftStart}
           freeDrawing={freeDrawing}
           onFreePaperClick={onFreePaperClick}
+          paperScale={paperScale}
           showGrid={showGrid}
           autoRotate={autoRotate}
           controls={controls}

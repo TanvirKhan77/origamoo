@@ -10,7 +10,9 @@ Origamoo is a static Next.js website for learning and exploring origami in an in
 - Custom two-point crease lines with side-based region folding
 - Per-face hinge folds using selectable triangle edges
 - Removable paper facets with undo and redo restoration
-- Shared-vertex X/Y/Z editing with mesh undo and redo
+- Click-to-place localized X/Z bends in all three modes, with center/corner shortcuts and adjustable spread and depth
+- One- or two-vertex X/Y/Z editing with shared-edge-safe movement and mesh undo/redo
+- First-use and new-build paper sizing with common formats, custom dimensions, orientation swap, aspect scaling, and local persistence
 - Guided 3D viewer with twelve shape presets and paper colors
 - Searchable gallery with twelve complete step-by-step lesson routes
 - Dedicated guides for crane, butterfly, lotus, fox, dragon, boat, rabbit, elephant, frog, star, heart, and penguin

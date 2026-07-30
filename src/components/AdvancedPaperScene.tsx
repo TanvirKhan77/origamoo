@@ -12,7 +12,7 @@ import {
   uniqueVertices,
 } from "@/lib/paperMesh";
 
-export type AdvancedTool = "select" | "subdivide" | "crease" | "vertex" | "measure" | "delete";
+export type AdvancedTool = "select" | "subdivide" | "crease" | "corner" | "curve" | "vertex" | "measure" | "delete";
 const CLOSED_FOLD_MIN_ANGLE = 179.5;
 
 type AdvancedPaperSceneProps = {
@@ -20,7 +20,10 @@ type AdvancedPaperSceneProps = {
   color: string;
   selectedFaceId: string | null;
   symmetryFaceIds: string[];
-  selectedVertex: PaperPoint | null;
+  focusedFaceIds: string[];
+  selectedVertices: PaperPoint[];
+  curveFocus: [number, number];
+  paperScale: [number, number];
   activeTool: AdvancedTool;
   previewAngle: number;
   hingeEdge: number;
@@ -42,11 +45,13 @@ function FaceMesh({
   face,
   color,
   selected,
+  focused,
   onClick,
 }: {
   face: PaperFace;
   color: string;
   selected: boolean;
+  focused: boolean;
   onClick: (point: PaperPoint) => void;
 }) {
   const geometry = useMemo(() => {
@@ -64,17 +69,22 @@ function FaceMesh({
         receiveShadow
         onClick={(event) => {
           event.stopPropagation();
-          onClick([event.point.x, event.point.y, event.point.z]);
+          const localPoint = event.object.worldToLocal(event.point.clone());
+          onClick([localPoint.x, localPoint.y, localPoint.z]);
         }}
       >
         <meshStandardMaterial
-          color={selected ? shade(color, 0.13) : shade(color, (face.depth % 3) * 0.018)}
-          emissive={selected ? "#6e0c16" : "#000000"}
-          emissiveIntensity={selected ? 0.08 : 0}
+          color={focused ? "#d99a95" : selected ? shade(color, 0.1) : shade(color, (face.depth % 3) * 0.018)}
+          emissive={focused ? "#b21e2b" : selected ? "#485788" : "#000000"}
+          emissiveIntensity={focused ? 0.22 : selected ? 0.09 : 0}
           roughness={0.88}
           side={THREE.DoubleSide}
         />
-        <Edges color={selected ? "#b21e2b" : "#6e625a"} transparent opacity={selected ? 0.9 : 0.3} />
+        <Edges
+          color={focused ? "#8d111d" : selected ? "#485788" : "#6e625a"}
+          transparent
+          opacity={focused ? 1 : selected ? 0.9 : 0.22}
+        />
       </mesh>
       {selected && (
         <>
@@ -106,7 +116,10 @@ function Scene({
   color,
   selectedFaceId,
   symmetryFaceIds,
-  selectedVertex,
+  focusedFaceIds,
+  selectedVertices,
+  curveFocus = [0, 0],
+  paperScale = [1, 1],
   activeTool,
   previewAngle,
   hingeEdge,
@@ -121,9 +134,10 @@ function Scene({
 }: AdvancedPaperSceneProps) {
   const vertices = useMemo(() => uniqueVertices(faces), [faces]);
   const foldPreview = useMemo(() => {
-    if (!selectedFaceId || previewAngle === 0) return { faces, hinges: [] };
+    if (!selectedFaceId) return { faces, hinges: [], activeFaceIds: [] as string[] };
     const degrees = previewAngle * (foldDirection === "valley" ? 1 : -1);
     const hinges: { id: string; start: PaperPoint; end: PaperPoint }[] = [];
+    const activeFaceIds = new Set<string>();
     let nextFaces = faces;
     symmetryFaceIds.forEach((faceId) => {
       const sourceFace = nextFaces.find((face) => face.id === faceId);
@@ -134,11 +148,28 @@ function Scene({
           end: sourceFace.vertices[(hingeEdge + 1) % 3],
         });
       }
-      nextFaces = foldConnectedFacesAroundEdge(nextFaces, faceId, hingeEdge, degrees).faces;
+      const focusResult = foldConnectedFacesAroundEdge(nextFaces, faceId, hingeEdge, degrees || 0.001);
+      focusResult.foldedFaceIds.forEach((activeFaceId) => activeFaceIds.add(activeFaceId));
+      if (previewAngle !== 0) nextFaces = focusResult.faces;
     });
-    return { faces: nextFaces, hinges };
+    return { faces: nextFaces, hinges, activeFaceIds: [...activeFaceIds] };
   }, [faces, foldDirection, hingeEdge, previewAngle, selectedFaceId, symmetryFaceIds]);
   const renderedFaces = foldPreview.faces;
+  const activeFaceIds = useMemo(
+    () => new Set([...focusedFaceIds, ...(activeTool === "select" ? foldPreview.activeFaceIds : [])]),
+    [activeTool, focusedFaceIds, foldPreview.activeFaceIds],
+  );
+  const curveFocusY = useMemo(() => {
+    if (renderedFaces.length === 0) return 0.08;
+    const closest = uniqueVertices(renderedFaces).reduce(
+      (best, vertex) => {
+        const distance = Math.hypot(vertex.point[0] - curveFocus[0], vertex.point[2] - curveFocus[1]);
+        return distance < best.distance ? { distance, y: vertex.point[1] } : best;
+      },
+      { distance: Number.POSITIVE_INFINITY, y: 0 },
+    );
+    return closest.y + 0.085;
+  }, [curveFocus, renderedFaces]);
 
   return (
     <>
@@ -147,13 +178,14 @@ function Scene({
       <directionalLight position={[4, 8, 5]} intensity={2.5} castShadow shadow-mapSize={[1024, 1024]} />
       <directionalLight position={[-4, 3, -3]} intensity={0.65} color="#ccd8f2" />
 
-      <group>
+      <group scale={[paperScale[0], 1, paperScale[1]]}>
         {renderedFaces.map((face) => (
           <FaceMesh
             key={face.id}
             face={face}
             color={color}
             selected={symmetryFaceIds.includes(face.id)}
+            focused={activeFaceIds.has(face.id)}
             onClick={(point) => onFaceClick(face.id, point)}
           />
         ))}
@@ -210,8 +242,11 @@ function Scene({
 
         {activeTool === "vertex" &&
           vertices.map(({ key, point }) => {
-            const isSelected =
-              selectedVertex && new THREE.Vector3(...selectedVertex).distanceTo(new THREE.Vector3(...point)) < 0.0005;
+            const selectedIndex = selectedVertices.findIndex(
+              (selectedPoint) => new THREE.Vector3(...selectedPoint).distanceTo(new THREE.Vector3(...point)) < 0.0005,
+            );
+            const isSelected = selectedIndex >= 0;
+            const selectedColor = selectedIndex === 1 ? "#485788" : "#b21e2b";
             return (
               <mesh
                 key={key}
@@ -221,15 +256,28 @@ function Scene({
                   onVertexClick([...point]);
                 }}
               >
-                <sphereGeometry args={[isSelected ? 0.09 : 0.065, 16, 16]} />
+                <sphereGeometry args={[isSelected ? 0.105 : 0.065, 16, 16]} />
                 <meshStandardMaterial
-                  color={isSelected ? "#b21e2b" : "#fffaf0"}
-                  emissive={isSelected ? "#b21e2b" : "#000000"}
-                  emissiveIntensity={isSelected ? 0.3 : 0}
+                  color={isSelected ? selectedColor : "#fffaf0"}
+                  emissive={isSelected ? selectedColor : "#000000"}
+                  emissiveIntensity={isSelected ? 0.38 : 0}
                 />
               </mesh>
             );
           })}
+
+        {activeTool === "curve" && (
+          <group position={[curveFocus[0], curveFocusY, curveFocus[1]]}>
+            <mesh rotation={[-Math.PI / 2, 0, 0]}>
+              <ringGeometry args={[0.09, 0.145, 32]} />
+              <meshBasicMaterial color="#b21e2b" side={THREE.DoubleSide} transparent opacity={0.92} />
+            </mesh>
+            <mesh>
+              <sphereGeometry args={[0.045, 16, 16]} />
+              <meshStandardMaterial color="#fff8f4" emissive="#b21e2b" emissiveIntensity={0.55} />
+            </mesh>
+          </group>
+        )}
       </group>
 
       {showGrid && <gridHelper args={[12, 24, "#b9aa9c", "#ded6ca"]} position={[0, -1.28, 0]} />}

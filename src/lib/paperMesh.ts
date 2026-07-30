@@ -3,6 +3,8 @@ import * as THREE from "three";
 export type PaperPoint = [number, number, number];
 export type MeshSnapMode = "off" | "grid" | "vertex" | "edge";
 export type MeshSymmetryCount = 1 | 2 | 4 | 8;
+export type PaperCurveAxis = "x" | "z";
+export type PaperCurveFocus = [number, number];
 
 export type PaperFace = {
   id: string;
@@ -215,6 +217,72 @@ export function subdivideFaceAt(
   ];
 }
 
+function subdivideFacesAtSharedMidpoints(faces: PaperFace[]): PaperFace[] {
+  const midpointCache = new Map<string, PaperPoint>();
+  const midpoint = (start: PaperPoint, end: PaperPoint) => {
+    const key = edgeKey(start, end);
+    const cached = midpointCache.get(key);
+    if (cached) return cached;
+    const point: PaperPoint = [
+      (start[0] + end[0]) * 0.5,
+      (start[1] + end[1]) * 0.5,
+      (start[2] + end[2]) * 0.5,
+    ];
+    midpointCache.set(key, point);
+    return point;
+  };
+
+  return faces.flatMap((face) => {
+    const [a, b, c] = face.vertices;
+    const ab = midpoint(a, b);
+    const bc = midpoint(b, c);
+    const ca = midpoint(c, a);
+    const depth = face.depth + 1;
+    return [
+      { id: `${face.id}-curve-a`, depth, vertices: [a, ab, ca] },
+      { id: `${face.id}-curve-b`, depth, vertices: [ab, b, bc] },
+      { id: `${face.id}-curve-c`, depth, vertices: [ca, bc, c] },
+      { id: `${face.id}-curve-d`, depth, vertices: [ab, bc, ca] },
+    ];
+  });
+}
+
+function hasLongCurveEdge(faces: PaperFace[]) {
+  const vertices = uniqueVertices(faces);
+  if (vertices.length === 0) return false;
+  const xCoordinates = vertices.map(({ point }) => point[0]);
+  const zCoordinates = vertices.map(({ point }) => point[2]);
+  const xSpan = Math.max(...xCoordinates) - Math.min(...xCoordinates);
+  const zSpan = Math.max(...zCoordinates) - Math.min(...zCoordinates);
+  const xLimit = Math.max(0.0001, xSpan * 0.51);
+  const zLimit = Math.max(0.0001, zSpan * 0.51);
+
+  return faces.some((face) =>
+    face.vertices.some((start, index) => {
+      const end = face.vertices[(index + 1) % 3];
+      return Math.abs(end[0] - start[0]) > xLimit || Math.abs(end[2] - start[2]) > zLimit;
+    }),
+  );
+}
+
+export function preparePaperFacesForCurve(faces: PaperFace[]): PaperFace[] {
+  let prepared = cloneFaces(faces);
+  let passes = 0;
+
+  // Refining shared edges is essential here: face-center subdivision leaves the
+  // original sheet diagonal untouched, so it stays straight while nearby facets bend.
+  while (
+    passes < 2 &&
+    prepared.length * 4 <= 360 &&
+    (prepared.length < 24 || hasLongCurveEdge(prepared))
+  ) {
+    prepared = subdivideFacesAtSharedMidpoints(prepared);
+    passes += 1;
+  }
+
+  return prepared;
+}
+
 export function moveSharedVertex(
   faces: PaperFace[],
   from: PaperPoint,
@@ -231,6 +299,110 @@ export function moveSharedVertex(
       ) as PaperFace["vertices"],
     })),
   };
+}
+
+export function moveSharedVertices(
+  faces: PaperFace[],
+  fromPoints: PaperPoint[],
+  delta: PaperPoint,
+): { faces: PaperFace[]; points: PaperPoint[] } {
+  const moves = new Map<string, PaperPoint>();
+  fromPoints.slice(0, 2).forEach((from) => {
+    moves.set(pointKey(from), [
+      from[0] + delta[0],
+      from[1] + delta[1],
+      from[2] + delta[2],
+    ]);
+  });
+  return {
+    points: fromPoints.slice(0, 2).map((point) => moves.get(pointKey(point)) ?? [...point]),
+    faces: faces.map((face) => ({
+      ...face,
+      vertices: face.vertices.map((point) => moves.get(pointKey(point)) ?? point) as PaperFace["vertices"],
+    })),
+  };
+}
+
+export function curvePaperFaces(
+  faces: PaperFace[],
+  axis: PaperCurveAxis,
+  amount: number,
+  focus?: PaperCurveFocus,
+  spread = 1,
+): PaperFace[] {
+  if (Math.abs(amount) < 0.000001 || faces.length === 0) return cloneFaces(faces);
+
+  const curve = createPaperCurveInfluence(faces, axis, focus, spread);
+  const curvedPoints = new Map<string, PaperPoint>();
+
+  return faces.map((face) => ({
+    ...face,
+    vertices: face.vertices.map((point) => {
+      const key = pointKey(point);
+      const cached = curvedPoints.get(key);
+      if (cached) return cached;
+      const nextPoint: PaperPoint = [
+        point[0],
+        point[1] + amount * curve.influence(point),
+        point[2],
+      ];
+      curvedPoints.set(key, nextPoint);
+      return nextPoint;
+    }) as PaperFace["vertices"],
+  }));
+}
+
+function createPaperCurveInfluence(
+  faces: PaperFace[],
+  axis: PaperCurveAxis,
+  focus?: PaperCurveFocus,
+  spread = 1,
+) {
+  const vertices = uniqueVertices(faces).map(({ point }) => point);
+  const xCoordinates = vertices.map((point) => point[0]);
+  const zCoordinates = vertices.map((point) => point[2]);
+  const minimumX = Math.min(...xCoordinates);
+  const maximumX = Math.max(...xCoordinates);
+  const minimumZ = Math.min(...zCoordinates);
+  const maximumZ = Math.max(...zCoordinates);
+  const centerX = (minimumX + maximumX) * 0.5;
+  const centerZ = (minimumZ + maximumZ) * 0.5;
+  const focusX = THREE.MathUtils.clamp(focus?.[0] ?? centerX, minimumX, maximumX);
+  const focusZ = THREE.MathUtils.clamp(focus?.[1] ?? centerZ, minimumZ, maximumZ);
+  const safeSpread = THREE.MathUtils.clamp(spread, 0.4, 2);
+  const halfX = Math.max(0.0001, (maximumX - minimumX) * 0.5);
+  const halfZ = Math.max(0.0001, (maximumZ - minimumZ) * 0.5);
+  const alongRadius = (axis === "x" ? halfX : halfZ) * safeSpread;
+  const acrossRadius = (axis === "x" ? halfZ : halfX) * Math.min(2.5, safeSpread * 1.7);
+
+  return {
+    focus: [focusX, focusZ] as PaperCurveFocus,
+    influence(point: PaperPoint) {
+      const alongDistance = axis === "x" ? point[0] - focusX : point[2] - focusZ;
+      const acrossDistance = axis === "x" ? point[2] - focusZ : point[0] - focusX;
+      const along = alongDistance / Math.max(0.0001, alongRadius);
+      const across = acrossDistance / Math.max(0.0001, acrossRadius);
+      const alongInfluence = Math.max(0, 1 - along * along);
+      const acrossInfluence = Math.max(0, 1 - across * across);
+      return alongInfluence * acrossInfluence;
+    },
+  };
+}
+
+export function curveAffectedFaceIds(
+  faces: PaperFace[],
+  axis: PaperCurveAxis,
+  focus?: PaperCurveFocus,
+  spread = 1,
+) {
+  if (faces.length === 0) return [];
+  const curve = createPaperCurveInfluence(faces, axis, focus, spread);
+  return faces
+    .filter((face) =>
+      curve.influence(faceCentroid(face)) > 0.02 ||
+      face.vertices.some((point) => curve.influence(point) > 0.02),
+    )
+    .map((face) => face.id);
 }
 
 export function foldFacesAcrossCrease(
@@ -262,6 +434,19 @@ function signedDistanceFromCrease(point: PaperPoint, crease: CreaseGuide) {
   const lineX = crease.end[0] - crease.start[0];
   const lineZ = crease.end[2] - crease.start[2];
   return lineX * (point[2] - crease.start[2]) - lineZ * (point[0] - crease.start[0]);
+}
+
+export function faceIdsAcrossCrease(
+  faces: PaperFace[],
+  crease: CreaseGuide,
+  side: "A" | "B",
+) {
+  return faces
+    .filter((face) => {
+      const signed = signedDistanceFromCrease(faceCentroid(face), crease);
+      return side === "A" ? signed >= -0.000001 : signed < 0.000001;
+    })
+    .map((face) => face.id);
 }
 
 function interpolateAtCrease(

@@ -11,6 +11,10 @@ export type FreeFoldOperation = {
   angle: number;
   direction: FreeFoldDirection;
   label: string;
+  groupId?: string;
+  placement?: FreeFoldPlacement;
+  cornerEdgeRatio?: number;
+  symmetryCount?: FreeSymmetryCount;
 };
 export type FreeFoldRenderedPiece = {
   materialPoints: FreeCreasePoint[];
